@@ -6,12 +6,15 @@
 //   -> next wave intro ...
 // A wave ends when no non-soot lantern remains OR rockets are 0 and no
 // chain is active. Quota missed -> lose 1 house, banner "THE SKY WENT DARK".
-// Builder 2: add mutators / boss spawns in startWave() via mutatorForWave()
-// and BOSS_WAVE from config — the director already passes wave + spec.
+// Boss waves (5, 10, 15, ...) have no quota: they end when THE MOON dies
+// (clear) or the rockets run out with the Moon alive (bossfail -> retry /
+// Moon sets, see bosses.js).
 
-import { waveSpec, mutatorForWave, COLORS } from './config.js';
+import { waveSpec, mutatorForWave, COLORS, isBossWave } from './config.js';
 import { LAYOUTS, assignTypes, ensureSolvable } from './patterns.js';
 import { makeLantern } from './lanterns.js';
+import { spawnBoss } from './bosses.js';
+import { newChain } from './chain.js';
 
 export const INTRO_SECONDS = 1.4;
 
@@ -50,6 +53,20 @@ export function startWave(state, waveNum) {
   state.waveSpec = spec;
   state.mutator = mutatorForWave(waveNum);
   state.lanterns = lanterns;
+  state.boss = null;
+  // A wave always starts from a clean slate: any chain or explosion
+  // still live from the previous wave (e.g. a debug-handle startWave
+  // mid-cascade) must not bleed into the new board and ignite it.
+  state.chain = newChain();
+  state.explosions = [];
+  // Boss retries reset only when the wave number actually changes — a
+  // boss-fail restart re-enters startWave() for the SAME wave and must
+  // keep its retry count (bosses.js owns the counter).
+  if (state.bossWaveNum !== waveNum) {
+    state.bossRetries = 0;
+    state.bossWaveNum = waveNum;
+  }
+  if (isBossWave(waveNum)) spawnBoss(state);
   state.rocketsLeft = spec.rockets;
   state.rocketsFiredThisWave = 0;
   state.waveLanternTotal = spec.lanterns;
@@ -74,9 +91,28 @@ export function updateWave(state, dtScaled) {
   }
   if (state.waveState !== 'active') return null;
 
-  const nonSootLeft = state.lanterns.some((l) => l.type !== 'soot' && (l.state === 'idle' || l.state === 'fused'));
+  const nonSootLeft = state.lanterns.some((l) => l.type !== 'soot' && l.type !== 'boss' && l.type !== 'shield' && (l.state === 'idle' || l.state === 'fused'));
   const chainLive = state.chain.active && (state.lanterns.some((l) => l.state === 'fused') || state.explosions.some((e) => e.fromChain));
   const rocketFlying = !!state.launcher.rocket;
+
+  // Boss waves have NO quota. They end when the Moon dies (clear, once
+  // the chain settles) or when the rockets run out with the Moon alive
+  // (bossfail — main.js runs the retry / Moon-sets flow). An empty board
+  // never ends a boss wave: the Moon keeps spawning fuel clusters.
+  if (state.boss && !state.boss.dead) {
+    if (state.rocketsLeft <= 0 && !chainLive && !rocketFlying) {
+      state.waveState = 'bossfail';
+      state.waveTimer = INTRO_SECONDS;
+      return 'bossfail';
+    }
+    return null;
+  }
+  if (state.boss && state.boss.dead) {
+    if (chainLive || rocketFlying) return null;
+    state.waveState = 'clear';
+    state.waveTimer = INTRO_SECONDS;
+    return 'clear';
+  }
 
   if (!nonSootLeft) {
     // Board cleared: wait only for a live chain / flying rocket to settle.

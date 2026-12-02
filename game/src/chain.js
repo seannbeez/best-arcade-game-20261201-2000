@@ -9,9 +9,9 @@
 // A chain is "active" while any fuse or explosion from it is still alive;
 // when it ends, settleChain() banks the total (rainbow / frugality /
 // settlement bonus) and main.js shows the settlement popup.
-// Finale hook: canFinale() is the gate Builder 2's finale.js implements
-// (big chain + full meter, exact rule TBD there). Until then it returns
-// false and finale.js is the only module allowed to change that.
+// Finale hook: canFinale() is the gate finale.js implements — a live
+// chain of length >= 12, once per chain. main.js calls triggerFinale()
+// when the gate opens.
 
 import { ignitionPoints, chromaMultiplier, settleChainTotal, rainbowApplies, SOOT_CHAIN_CUT } from './scoring.js';
 
@@ -25,6 +25,7 @@ export function newChain() {
     chromaUsed: false,
     startTick: 0,
     rocketsUsed: 0,
+    finaleFired: false, // Grand Finale fires once per chain, at length 12
   };
 }
 
@@ -111,10 +112,10 @@ export function applySootBreak(state) {
   return cut;
 }
 
-// Finale hook for Builder 2 (finale.js). Contract: returns true only when
-// the finale may trigger (a chain of length >= 12 while the Hang meter is
-// full, exact rule owned by finale.js). Core game never triggers it.
+// Finale gate (finale.js): true only while a live chain has reached 12
+// ignitions and has not fired its finale yet. main.js calls
+// triggerFinale(state) when this returns true.
 export function canFinale(state) {
-  void state;
-  return false;
+  const chain = state.chain;
+  return !!chain.active && chain.entries.length >= 12 && !chain.finaleFired;
 }

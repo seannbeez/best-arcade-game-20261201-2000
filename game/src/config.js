@@ -37,6 +37,11 @@ export const LANTERN_TYPES = {
   big:      { radius: 28, blast: 120, value: 10, factor: 2, weight: 15 },
   gold:     { radius: 20, blast: 90,  value: 10, factor: 3, weight: 7, rare: true },
   soot:     { radius: 20, blast: 0,   value: 0,  factor: 0, weight: 0 },
+  // Boss records (bosses.js): the Moon core and its shield-ring segments.
+  // They are lantern records so the explosion sweep can find them, but
+  // they never join a chain — main.js intercepts them first.
+  boss:     { radius: 70, blast: 0,   value: 0,  factor: 0, weight: 0 },
+  shield:   { radius: 14, blast: 0,   value: 0,  factor: 0, weight: 0 },
 };
 export const SOOT_HEX = '#15151c';
 export const SOOT_RIM = '#ff3b3b';
@@ -60,12 +65,12 @@ export const WAVE_TABLE = [
   { wave: 2, rockets: 5, lanterns: 12, soot: 0, quota: 0.45, pattern: 'rows' },
   { wave: 3, rockets: 6, lanterns: 14, soot: 1, quota: 0.50, pattern: 'ring' },
   { wave: 4, rockets: 6, lanterns: 16, soot: 2, quota: 0.50, pattern: 'pendulum' },
-  { wave: 5, rockets: 6, lanterns: 18, soot: 2, quota: 0.55, pattern: 'ring' },
+  { wave: 5, rockets: 10, lanterns: 18, soot: 2, quota: 0.55, pattern: 'ring' }, // BOSS: THE MOON
   { wave: 6, rockets: 7, lanterns: 20, soot: 3, quota: 0.55, pattern: 'pendulum' },
   { wave: 7, rockets: 7, lanterns: 22, soot: 3, quota: 0.60, pattern: 'ring' },
   { wave: 8, rockets: 8, lanterns: 24, soot: 4, quota: 0.60, pattern: 'pendulum' },
   { wave: 9, rockets: 8, lanterns: 26, soot: 4, quota: 0.65, pattern: 'mixed' },
-  { wave: 10, rockets: 9, lanterns: 28, soot: 5, quota: 0.65, pattern: 'mixed' },
+  { wave: 10, rockets: 12, lanterns: 28, soot: 5, quota: 0.65, pattern: 'mixed' }, // BOSS: THE MOON II
 ];
 
 // W11+: gentle linear growth, capped so the board stays solvable.
@@ -75,7 +80,7 @@ export function waveSpec(wave) {
   const patterns = ['scatter', 'rows', 'ring', 'pendulum', 'mixed'];
   return {
     wave,
-    rockets: 9,
+    rockets: isBossWave(wave) ? 14 : 9,
     lanterns: Math.min(40, 28 + 2 * extra),
     soot: Math.min(8, 5 + Math.floor(extra / 2)),
     quota: Math.min(0.70, 0.65 + 0.01 * extra),
@@ -93,12 +98,63 @@ export const HANG = {
   CHAIN_REFUND_AT: 5,
 };
 
-// Mutator ids reserved for Builder 2 (mutators.js). W1–W4 use none.
+// Mutator ids (mutators.js). One mutator per non-boss wave from W6; boss
+// waves and W1–W5 use none. Cycle is WIND -> MAGNET -> NIGHT.
 export const MUTATORS = ['WIND', 'MAGNET', 'NIGHT'];
 export function mutatorForWave(wave) {
-  if (wave < 5) return null;
-  return MUTATORS[(wave - 5) % MUTATORS.length];
+  if (wave < 6) return null;
+  if (isBossWave(wave)) return null;
+  return MUTATORS[(wave - 6) % MUTATORS.length];
 }
 
-// Boss hook for Builder 2 (bosses.js): THE MOON appears from W6 on.
-export const BOSS_WAVE = 6;
+// THE MOON (bosses.js): boss waves are every multiple of 5 — W5, W10,
+// W15, ... — never W6 (Builder 1's BOSS_WAVE = 6 was a spec deviation).
+export function isBossWave(wave) {
+  return wave >= 5 && wave % 5 === 0;
+}
+// Shield rings: 3 at W5, 4 at W10, +1 every 5 waves, max 6.
+export function bossRingsForWave(wave) {
+  return Math.min(6, 2 + Math.floor(wave / 5));
+}
+// Segments per ring i (0 = innermost): 12, 18, 24, 30, 36, 42.
+export function bossRingSegments(ringIndex) {
+  return 12 + ringIndex * 6;
+}
+// Ring radii: 130, 190, 250, 310, 370, 430.
+export function bossRingRadius(ringIndex) {
+  return 130 + ringIndex * 60;
+}
+// Moon core HP: 3 + floor(wave / 5) — 4 at W5, 5 at W10, ...
+export function bossHpForWave(wave) {
+  return 3 + Math.floor(wave / 5);
+}
+// Kill reward: +10,000 x wave/5.
+export function bossKillScore(wave) {
+  return 10000 * Math.floor(wave / 5);
+}
+
+export const MOON = {
+  X: 640,
+  Y: 250,
+  CORE_R: 70,
+  CRACK_CHAIN: 8,        // chain length needed for a blast to crack a segment
+  SPAWN_EVERY: 6,        // seconds between fresh fuel clusters
+  SPAWN_COUNT: 8,        // lanterns per fuel cluster
+  SOOT_EVERY: 10,        // seconds between soot rains
+  SOOT_COUNT: 2,         // soot per rain
+  STUN_SECONDS: 1.5,     // core-hit stun; then one ring rebuilds
+  MAX_RETRIES: 2,        // boss-fail restarts before the Moon "sets"
+};
+
+// Mutator tuning (mutators.js).
+export const WIND = {
+  MAX_SPEED: 30,         // px/s peak horizontal drift
+  PERIOD: 8,             // seconds for a full sine cycle
+};
+export const MAGNET = {
+  RANGE: 160,            // px: lanterns closer than this attract
+  PULL: 26,              // px/s peak pull at zero distance
+};
+export const NIGHT = {
+  HALO_R: 130,           // px: lit halo radius around the reticle
+};

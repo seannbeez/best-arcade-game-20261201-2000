@@ -48,29 +48,24 @@
 //   hud.js       — drawHUD(ctx, state) (score/chain/wave/houses/title/end)
 //   main.js      — THIS FILE: loop, state machine, soot rules, settlement
 //
-// How to add things WITHOUT touching core (Builder 2):
-//   mutators.js  — read state.mutator in step(); apply wind/magnet/night
-//                  by nudging lantern.x / rocket angle / star alpha only.
-//   bosses.js    — on wave >= BOSS_WAVE spawn THE MOON as a lantern with
-//                  type 'boss' (radius/blast in config); it is just a
-//                  lantern record with extra hp — reuse igniteLantern.
-//   finale.js    — replace canFinale() (chain.js) with the real rule and
-//                  call triggerFinale(state) from step() when it is true.
-//   audio.js / music.js — replace the tiny sfx object below (same method
-//                  names: blip, chord, noise) and drive music from
-//                  state.wave / state.chain.entries.length.
-//   particles.js — replace spawnBurst()/updateParticles() with a pool;
-//                  keep the same state.particles record shape.
-//   debugScenes.js — use ?shot=start|play|end (see readShotParams) and
-//                  window.__BOOM_BLOOM__.state to jump to any scene.
+// Builder 2 delivered (2026-12-02): mutators.js (WIND/MAGNET/NIGHT from
+// W6, one per non-boss wave), bosses.js (THE MOON on waves 5/10/15...),
+// finale.js (Grand Finale at chain 12+), audio.js + music.js (WebAudio
+// pentatonic bells, pad drone, BPM 90->140), particles.js (embers /
+// sparks / rings, cap 1500), debugScenes.js (?scene= + window.__boom).
+// Boss waves have NO quota; mutators read state.mutator in step();
+// finale fires via canFinale() in chain.js + triggerFinale(state).
+// Debug: window.__BOOM_BLOOM__ = {state, sfx, STEP, step, launch,
+// startWave, resetGame, gameOver}; window.__boom = {advance(ticks),
+// setScene(name, seed), pause(), state()}.
 // ============================================================
 
-import { W, H, GROUND_Y, START_HOUSES, MAX_HOUSES, EXTRA_HOUSE_SCORES, MAX_PARTICLES, ROCKET_BLAST, FUSE_SECONDS } from './config.js';
+import { W, H, GROUND_Y, START_HOUSES, MAX_HOUSES, EXTRA_HOUSE_SCORES, ROCKET_BLAST, FUSE_SECONDS } from './config.js';
 import { makeRng, hashSeed } from './rng.js';
 import { createInput, moveLeft, moveRight, hangHeld, drainClicks, drainKeyPresses } from './input.js';
 import { createLauncher, updateLauncher, tryLaunch, updateRocket, detonateEarly } from './launcher.js';
-import { makeLantern, igniteLantern, updateLanterns, liveNonSoot } from './lanterns.js';
-import { newChain, startChain, addToChain, chainHasLiveParts, settleChain, applySootBreak } from './chain.js';
+import { makeLantern, igniteLantern, updateLanterns } from './lanterns.js';
+import { newChain, startChain, addToChain, chainHasLiveParts, settleChain, applySootBreak, canFinale } from './chain.js';
 import { makeExplosion, updateExplosions, explosionIgnites } from './explosions.js';
 import { SOOT_DEFUSE_POINTS, SOOT_CHAIN_PENALTY, waveClearBonus, extraHousesEarned } from './scoring.js';
 import { updateLanternMotion, findIgnitionSpot } from './patterns.js';
@@ -79,53 +74,20 @@ import { createHang, timeScale, updateHang, resetHangRefund } from './hangtime.j
 import { drawWorld } from './render.js';
 import { drawHUD } from './hud.js';
 import { sootSpeed } from './config.js';
+import { applyMutator } from './mutators.js';
+import { updateBoss, damageShieldSegment, hitMoonCore, bossFail } from './bosses.js';
+import { triggerFinale, paintFinaleSky } from './finale.js';
+import { createAudio } from './audio.js';
+import { spawnBurst, updateParticles } from './particles.js';
+import { setupDebugScenes } from './debugScenes.js';
 
 const STEP = 1 / 60;
 
-// ---------- tiny WebAudio blips (Builder 2 replaces with audio.js/music.js;
-// same method names: blip(freq, dur, type, gain), chord(freqs), noise(dur)) ----------
-const sfx = {
-  ctx: null,
-  unlocked: false,
-  muted: false,
-  unlock() {
-    if (this.unlocked) return;
-    try {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      this.ctx = new AC();
-      this.unlocked = true;
-    } catch {
-      this.ctx = null;
-    }
-  },
-  blip(freq, dur, type, gain) {
-    if (!this.ctx || this.muted) return;
-    try {
-      const t = this.ctx.currentTime;
-      const o = this.ctx.createOscillator();
-      const g = this.ctx.createGain();
-      o.type = type || 'sine';
-      o.frequency.setValueAtTime(freq, t);
-      g.gain.setValueAtTime(gain || 0.12, t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + (dur || 0.15));
-      o.connect(g);
-      g.connect(this.ctx.destination);
-      o.start(t);
-      o.stop(t + (dur || 0.15));
-    } catch { /* audio is cosmetic; never break the game */ }
-  },
-  // Pentatonic pop: degree 0..4 -> C major pentatonic (C D E G A).
-  pop(degree) {
-    const scale = [523.25, 587.33, 659.25, 783.99, 880.0];
-    this.blip(scale[degree % 5], 0.18, 'triangle', 0.14);
-  },
-  boom() {
-    this.blip(110, 0.3, 'sine', 0.2);
-  },
-  bad() {
-    this.blip(160, 0.25, 'sawtooth', 0.08);
-  },
-};
+// ---------- audio: WebAudio synthesis (audio.js / music.js) ----------
+// Same method names the core already used (blip, chord, noise, pop,
+// boom, bad) plus launch / defuse / finale / waveClear / houseLost /
+// crack / moonHit. Master gain 0.35, M mutes. No audio files, no network.
+const sfx = createAudio();
 
 // ---------- state ----------
 function buildDecor(seed) {
@@ -202,6 +164,15 @@ export function createState(seed, canvas, input) {
     demoShot: false, // true only for the ?shot=end demo screen (no saving)
     autoShot: 0, // ?shot=play helper: seconds until the scripted first launch
     shotMode: 'start',
+    // Builder 2 state: boss, mutator wind, finale.
+    boss: null,          // THE MOON record (bosses.js) or null
+    bossRetries: 0,      // boss-fail restarts used this boss wave
+    bossWaveNum: 0,      // wave the retry counter belongs to
+    bossOutcome: null,   // 'retry' | 'sets' after a bossfail
+    wind: { dir: 0, speed: 0 }, // current wind, written by mutators.js
+    finaleSlow: 0,       // seconds of 0.25x slow-mo left (Grand Finale)
+    finalePattern: null, // {shape, points, t, life} — painted sky figure
+    audioWave: 0,        // last wave the pad/bpm were tuned to
   };
 }
 
@@ -236,38 +207,6 @@ function saveBest(state) {
 // ---------- helpers ----------
 function addPopup(state, x, y, text, color, big) {
   state.popups.push({ x, y, text, color: color || '#ffffff', t: 0, life: big ? 1.6 : 1.1, big: !!big });
-}
-
-function spawnBurst(state, x, y, color, n, speed) {
-  for (let i = 0; i < n; i++) {
-    if (state.particles.length >= MAX_PARTICLES) return;
-    const a = state.rng.next() * Math.PI * 2;
-    const v = (speed || 160) * (0.3 + state.rng.next() * 0.9);
-    state.particles.push({
-      x, y,
-      vx: Math.cos(a) * v,
-      vy: Math.sin(a) * v - 40,
-      life: 0.5 + state.rng.next() * 0.5,
-      maxLife: 1,
-      color,
-      size: 2 + state.rng.next() * 3,
-    });
-  }
-  for (const p of state.particles) p.maxLife = Math.max(p.maxLife, p.life);
-}
-
-function updateParticles(state, dt) {
-  for (let i = state.particles.length - 1; i >= 0; i--) {
-    const p = state.particles[i];
-    p.life -= dt;
-    if (p.life <= 0) {
-      state.particles.splice(i, 1);
-      continue;
-    }
-    p.vy += 220 * dt;
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
-  }
 }
 
 function updatePopups(state, dt) {
@@ -324,6 +263,30 @@ function igniteFromExplosion(state, e) {
   for (const l of state.lanterns) {
     if (l.state !== 'idle') continue;
     if (!explosionIgnites(e, l)) continue;
+    // Boss records never join a chain — the Moon owns its own rules.
+    if (l.type === 'shield') {
+      const chainLen = state.chain.active ? state.chain.entries.length : 0;
+      const ev = damageShieldSegment(state, l, chainLen);
+      if (ev && ev.cracked) sfx.crack();
+      continue;
+    }
+    if (l.type === 'boss') {
+      const res = hitMoonCore(state);
+      if (res === 'hit' || res === 'killed') {
+        sfx.moonHit();
+        if (res === 'killed') {
+          // The Moon falls — the sky itself celebrates.
+          if (state.chain.active) {
+            const fin = triggerFinale(state);
+            if (fin) sfx.finale(fin.chainLen);
+          } else {
+            paintFinaleSky(state, 'crown');
+            sfx.finale(12);
+          }
+        }
+      }
+      continue;
+    }
     if (l.type === 'soot') {
       if (e.source === 'rocket') {
         // (a) Rocket-lit soot: DEFUSED. +100, neutral puff, no penalty.
@@ -332,7 +295,7 @@ function igniteFromExplosion(state, e) {
         state.stats.sootDefused += 1;
         addPopup(state, l.x, l.y - 10, '+100 DEFUSED', '#e8ecff', false);
         spawnBurst(state, l.x, l.y, '#9aa0b5', 10, 120);
-        sfx.blip(660, 0.12, 'sine', 0.1);
+        sfx.defuse();
         checkExtraHouse(state);
       } else {
         // (b) Chain-lit soot: POP. Breaks the chain: -3, -200, no spread.
@@ -364,9 +327,10 @@ function igniteFromExplosion(state, e) {
       if (res.rainbowSoFar && state.chain.colors.length === 5) {
         addPopup(state, 640, 170, 'RAINBOW CHAIN!', '#b06bff', true);
       }
-      // Pentatonic pop by colour degree.
+      // Pentatonic pop by colour degree; the note climbs one step per
+      // 5 chain entries (music.js), so long chains keep rising.
       const degree = { Coral: 0, Amber: 1, Jade: 2, Azure: 3, Violet: 4 }[l.color] || 0;
-      sfx.pop(degree);
+      sfx.pop(degree, state.chain.entries.length);
       checkExtraHouse(state);
     }
   }
@@ -380,6 +344,22 @@ function onLanternDetonate(state, lantern) {
 
 // ---------- wave flow ----------
 function onWaveEnd(state, result) {
+  if (result === 'bossfail') {
+    // Out of rockets with the Moon alive: -1 house, then the Moon heals
+    // and the wave restarts (max 2 retries) or the Moon sets and the
+    // game moves on (bosses.js decides; step() reads bossOutcome).
+    loseHouse(state, 'The Moon outlasted your rockets at Wave ' + state.wave);
+    if (state.mode === 'gameover') return;
+    sfx.houseLost();
+    const outcome = bossFail(state);
+    state.bossOutcome = outcome;
+    if (outcome === 'retry') {
+      state.banner = { text: 'THE MOON ENDURES', sub: 'A HOUSE GOES DARK — THE WAVE RESTARTS', t: 1.4 };
+    } else {
+      state.banner = { text: 'THE MOON SETS', sub: 'IT SLIPS BELOW THE HORIZON — ONWARD', t: 1.4 };
+    }
+    return;
+  }
   if (result === 'clear') {
     const oneShot = state.rocketsFiredThisWave === 1;
     const bonus = waveClearBonus(state.rocketsLeft, state.wave, oneShot);
@@ -390,12 +370,12 @@ function onWaveEnd(state, result) {
       t: 1.4,
     };
     checkExtraHouse(state);
-    sfx.blip(784, 0.25, 'triangle', 0.14);
+    sfx.waveClear();
   } else {
     loseHouse(state, 'The sky went dark at Wave ' + state.wave);
     if (state.mode === 'gameover') return;
     state.banner = { text: 'THE SKY WENT DARK', sub: 'QUOTA MISSED — A HOUSE GOES DARK', t: 1.4 };
-    sfx.bad();
+    sfx.houseLost();
   }
 }
 
@@ -431,21 +411,35 @@ function step(state, dtReal) {
 
   const holding = hangHeld(state.input);
   updateHang(state.hang, dtReal, holding, state.chain.entries.length);
-  const scale = timeScale(state.hang);
+  const scale = timeScale(state.hang) * (state.finaleSlow > 0 ? 0.25 : 1);
   const dt = dtReal * scale;
   state.time += dtReal;
+  // Grand Finale slow-mo burns down in real seconds.
+  if (state.finaleSlow > 0) state.finaleSlow = Math.max(0, state.finaleSlow - dtReal);
+  if (state.finalePattern) {
+    state.finalePattern.t += dtReal;
+    if (state.finalePattern.t >= state.finalePattern.life) state.finalePattern = null;
+  }
+  // Retune the pad drone + pulse tempo when the wave changes.
+  if (state.audioWave !== state.wave) {
+    state.audioWave = state.wave;
+    sfx.setWave(state.wave);
+  }
 
   // Wave director (intro banner, end detection).
   const waveEvent = updateWave(state, dt);
   if (waveEvent) onWaveEnd(state, waveEvent);
 
-  // Clear / missed banner: 1.4 s, then the next wave drifts in.
-  if ((state.waveState === 'clear' || state.waveState === 'missed') && state.mode === 'play') {
+  // Clear / missed / bossfail banner: 1.4 s, then the next wave drifts in
+  // (or the same boss wave restarts on a retry).
+  if ((state.waveState === 'clear' || state.waveState === 'missed' || state.waveState === 'bossfail') && state.mode === 'play') {
     state.waveTimer -= dt;
     if (state.banner) state.banner.t -= dtReal;
     if (state.waveTimer <= 0) {
       if (state.houses <= 0) {
         gameOver(state, state.cause || 'The town has no houses left.');
+      } else if (state.waveState === 'bossfail' && state.bossOutcome === 'retry') {
+        startWave(state, state.wave);
       } else {
         startWave(state, state.wave + 1);
       }
@@ -462,7 +456,8 @@ function step(state, dtReal) {
     detonateAt(state, x, y, blast, 'rocket', 0);
   });
 
-  // Lantern motion + soot falling.
+  // Lantern motion + soot falling. Boss records are positioned by
+  // bosses.js (updateBoss), never by the pattern motion below.
   state.waveTime += dt;
   for (const l of state.lanterns) {
     if (l.state === 'dead') continue;
@@ -475,10 +470,14 @@ function step(state, dtReal) {
         addPopup(state, l.x, GROUND_Y - 30, 'SOOT REACHED THE TOWN!', '#ff3b3b', true);
         loseHouse(state, 'Soot reached the town at Wave ' + state.wave);
       }
-    } else {
+    } else if (l.type !== 'boss' && l.type !== 'shield') {
       updateLanternMotion(l, state.waveTime, state.wave);
     }
   }
+
+  // Mutator drift / clumping, then the Moon's rings, fuel and soot rain.
+  applyMutator(state, dt);
+  updateBoss(state, dt);
 
   // Fuse countdowns -> detonations (which ignite neighbours via the new
   // explosion's fresh-ring check + the per-step sweep below).
@@ -488,6 +487,13 @@ function step(state, dtReal) {
   // reaches (the current-radius rule, tested every step).
   updateExplosions(state.explosions, dt);
   for (const e of state.explosions) igniteFromExplosion(state, e);
+
+  // Grand Finale: a live chain that just reached 12 ignitions paints the
+  // sky once (finale.js owns the rule via canFinale()).
+  if (canFinale(state)) {
+    const fin = triggerFinale(state);
+    if (fin) sfx.finale(fin.chainLen);
+  }
 
   // Chain settlement: active chain with no live fuse / chain explosion.
   if (state.chain.active && !chainHasLiveParts(state)) {
@@ -542,7 +548,8 @@ function launchRocket(state, tx, ty) {
     state.rocketsLeft -= 1;
     state.rocketsFiredThisWave += 1;
     state.stats.shotsFired += 1;
-    sfx.blip(392, 0.12, 'square', 0.07);
+    sfx.unlock();
+    sfx.launch();
   }
   return ok;
 }
@@ -650,8 +657,21 @@ function boot() {
   const state = createState(seed, canvas, input);
   readShotParams(state);
 
-  // Debug handle for Builder 2/3 (headless playtests, debugScenes.js).
-  window.__BOOM_BLOOM__ = { state, sfx, STEP };
+  // Debug handles for Builder 2/3 (headless playtests, debugScenes.js).
+  // __BOOM_BLOOM__ is the low-level handle; __boom (debugScenes.js) is
+  // the spec hook: { advance(ticks), setScene(name, seed), pause(), state() }.
+  const debugHandle = {
+    state,
+    sfx,
+    STEP,
+    step,
+    launch: (tx, ty) => launchRocket(state, tx, ty),
+    startWave,
+    resetGame: () => resetGame(state),
+    gameOver: (cause) => gameOver(state, cause),
+  };
+  window.__BOOM_BLOOM__ = debugHandle;
+  setupDebugScenes(debugHandle);
 
   if (state.shotMode === 'play') {
     state.mode = 'play';
