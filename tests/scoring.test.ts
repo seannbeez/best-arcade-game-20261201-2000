@@ -55,6 +55,7 @@ import {
 } from '../game/src/shells.js';
 import { createDraft, drawDraftOffer, rerollDraft } from '../game/src/draft.js';
 import { isVictoryClear, gradeFor, scoreGains, buildVictory } from '../game/src/victory.js';
+import { gameOverGains } from '../game/src/hud.js';
 import { RECIPES, applyRecipe, hasRecipe } from '../game/src/recipes.js';
 import { quotaNeeded } from '../game/src/waves.js';
 import { createFeatState, recordWin } from '../game/src/feats.js';
@@ -509,6 +510,42 @@ test('victory: scoreGains turns cumulative snapshots into per-wave gains', () =>
     { wave: 3, gain: 6600 },
   ]);
   assert.deepEqual(scoreGains({ waveScores: [] }), []);
+});
+
+// ---------- Stage 3 v2.1: game-over chart ----------
+test('gameover: gameOverGains sums to the final score, incl. the partial death wave', () => {
+  // Task-4 target shape: 9 nights summing to 31,250 (8 clears + the
+  // partial Wave 9 the run died in).
+  const state = {
+    score: 31250,
+    wave: 9,
+    waveScores: [
+      { wave: 1, score: 2900 },
+      { wave: 2, score: 6300 },
+      { wave: 3, score: 10100 },
+      { wave: 4, score: 14200 },
+      { wave: 5, score: 18800 },
+      { wave: 6, score: 22500 },
+      { wave: 7, score: 26100 },
+      { wave: 8, score: 29300 },
+    ],
+  };
+  const gains = gameOverGains(state);
+  assert.deepEqual(gains.map((g) => g.gain), [2900, 3400, 3800, 4100, 4600, 3700, 3600, 3200, 1950]);
+  assert.equal(gains.reduce((a, g) => a + g.gain, 0), 31250);
+  // A missed wave has no snapshot: its points accrue to the next clear.
+  const missed = {
+    score: 12000, wave: 4,
+    waveScores: [{ wave: 1, score: 4000 }, { wave: 3, score: 10000 }],
+  };
+  assert.deepEqual(gameOverGains(missed), [
+    { wave: 1, gain: 4000 },
+    { wave: 3, gain: 6000 },
+    { wave: 4, gain: 2000 },
+  ]);
+  // No snapshots at all: one bar, the whole score on the death wave.
+  assert.deepEqual(gameOverGains({ score: 500, wave: 2, waveScores: [] }), [{ wave: 2, gain: 500 }]);
+  assert.deepEqual(gameOverGains({ score: 0, wave: 1, waveScores: [] }), []);
 });
 
 test('victory: buildVictory — S grade, 8 stat cells, gains, feats, runs', () => {

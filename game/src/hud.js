@@ -12,7 +12,7 @@ import { drawDraftScreen } from './draft.js';
 import { drawVictoryScreen } from './victory.js';
 import { selectedShell, shellCountText } from './shells.js';
 import { quotaNeeded } from './waves.js';
-import { nextGoal, unlockedFeats } from './feats.js';
+import { nextGoal, unlockedFeats, shortDate } from './feats.js';
 
 const FONT = (px, weight) => `${weight || 700} ${px}px "Trebuchet MS", "Segoe UI", Verdana, sans-serif`;
 
@@ -711,26 +711,153 @@ function drawTitle(ctx, state) {
   ctx.restore();
 }
 
+// Stage 3 v2.1 — per-night gains for the game-over chart. Mirrors
+// victory.js scoreGains, plus the partial current wave: the run died
+// mid-wave, so the points earned since the last cleared wave belong to
+// this wave's bar. The gains always sum to the final score (a missed
+// wave has no snapshot, so its points accrue to the next cleared
+// wave's bar). Pure — unit-tested in tests/scoring.test.ts.
+export function gameOverGains(state) {
+  const snaps = (state.waveScores || []).slice().sort((a, b) => a.wave - b.wave);
+  const out = [];
+  let prev = 0;
+  for (const s of snaps) {
+    out.push({ wave: s.wave, gain: Math.max(0, (s.score || 0) - prev) });
+    prev = s.score || 0;
+  }
+  const lastWave = snaps.length ? snaps[snaps.length - 1].wave : 0;
+  const wave = state.wave || 0;
+  const score = state.score || 0;
+  if (wave > lastWave && score > prev) out.push({ wave, gain: score - prev });
+  return out;
+}
+
+// Cause line for the game-over screen: the real death cause (state.cause,
+// set by loseHouse), uppercased without its "at Wave N" tail, plus the
+// house that fell — at game over the fatal loss always takes the last
+// house, so it is always HOUSE 1 OF 1 LOST. Drawn with a falling-Soot
+// icon on the left and a house icon on the right.
+function gameOverCauseLine(state) {
+  const raw = String(state.cause || 'The sky went dark.');
+  const core = raw.replace(/\s+at Wave \d+\s*$/i, '').trim().toUpperCase();
+  return core + ' — HOUSE 1 OF 1 LOST';
+}
+
 function drawGameOver(ctx, state) {
   ctx.save();
   ctx.fillStyle = 'rgba(4,6,20,0.62)';
   ctx.fillRect(0, 0, W, H);
   ctx.textAlign = 'center';
-  ctx.font = FONT(72, 800);
+  ctx.font = FONT(56, 800);
   ctx.fillStyle = '#ff5a5f';
-  ctx.fillText('GAME OVER', W / 2, 150);
-  ctx.font = FONT(20, 700);
-  ctx.fillStyle = 'rgba(232,236,255,0.9)';
-  ctx.fillText(state.cause || 'The sky went dark.', W / 2, 224);
-  ctx.font = FONT(28, 800);
+  ctx.fillText('GAME OVER', W / 2, 88);
+  // Death-cause row: an icon for the real cause (falling Soot, the
+  // crescent Moon, or a dimmed lantern for a missed quota), cause text,
+  // and the house the town just lost.
+  const causeText = gameOverCauseLine(state);
+  const causeLower = String(state.cause || '').toLowerCase();
+  const causeKind = causeLower.includes('soot') ? 'soot'
+    : causeLower.includes('moon') ? 'moon' : 'dark';
+  ctx.font = FONT(20, 800);
+  const causeW = ctx.measureText(causeText).width;
   ctx.fillStyle = '#ffffff';
-  ctx.fillText('FINAL SCORE', W / 2, 282);
-  ctx.font = FONT(64, 800);
+  ctx.fillText(causeText, W / 2, 126);
+  const iconX = W / 2 - causeW / 2 - 30;
+  const houseX = W / 2 + causeW / 2 + 30;
+  if (causeKind === 'soot') {
+    // Soot: dark ember with a red rim, two speed lines above it (falling).
+    ctx.fillStyle = '#15151c';
+    ctx.strokeStyle = '#ff3b3b';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(iconX, 120, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,59,59,0.8)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(iconX - 5, 100);
+    ctx.lineTo(iconX - 5, 106);
+    ctx.moveTo(iconX + 5, 98);
+    ctx.lineTo(iconX + 5, 105);
+    ctx.stroke();
+  } else if (causeKind === 'moon') {
+    // The Moon: a pale crescent (two overlapping discs).
+    ctx.fillStyle = '#e8ecff';
+    ctx.beginPath();
+    ctx.arc(iconX, 120, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(4,6,20,0.9)';
+    ctx.beginPath();
+    ctx.arc(iconX + 5, 117, 9, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // A missed quota: a lantern gone dim (grey, unlit).
+    ctx.fillStyle = '#3a3f52';
+    ctx.strokeStyle = 'rgba(232,236,255,0.5)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(iconX, 120, 11, 9.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  // House: gold roof + body, the one the Soot reached.
   ctx.fillStyle = '#ffd76a';
-  ctx.fillText(String(state.score), W / 2, 372);
-  ctx.font = FONT(20, 700);
+  ctx.beginPath();
+  ctx.moveTo(houseX - 12, 122);
+  ctx.lineTo(houseX, 110);
+  ctx.lineTo(houseX + 12, 122);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillRect(houseX - 9, 122, 18, 12);
+  ctx.fillStyle = '#231a05';
+  ctx.fillRect(houseX - 3, 126, 6, 8);
+  ctx.font = FONT(18, 800);
+  ctx.fillStyle = 'rgba(232,236,255,0.75)';
+  ctx.fillText('FINAL SCORE', W / 2, 160);
+  ctx.font = FONT(72, 800);
+  ctx.fillStyle = '#ffd76a';
+  ctx.fillText(String(state.score), W / 2, 228);
+  ctx.font = FONT(18, 700);
   ctx.fillStyle = '#ffffff';
-  ctx.fillText('Wave reached: ' + state.wave + '    ·    Best chain: ' + state.bestChainEver, W / 2, 420);
+  ctx.fillText(
+    'WAVE ' + (state.wave || 0) + '  ·  BEST CHAIN ' + (state.bestChain || state.bestChainEver || 0) +
+    '  ·  HOUSES LEFT ' + (state.houses || 0),
+    W / 2,
+    262,
+  );
+  // Per-night bar chart (same conventions as victory.js): gains from
+  // gameOverGains, gold for the final wave, values in k.
+  const gains = gameOverGains(state);
+  ctx.font = FONT(13, 800);
+  ctx.fillStyle = '#ffd76a';
+  ctx.fillText('SCORE BY NIGHT', W / 2, 296);
+  if (gains.length) {
+    const maxGain = Math.max(...gains.map((g) => g.gain), 1);
+    const chartX0 = 120;
+    const chartX1 = 1160;
+    const chartTop = 304;
+    const chartH = 56;
+    const slot = (chartX1 - chartX0) / gains.length;
+    const barW = Math.min(64, slot * 0.6);
+    gains.forEach((g, i) => {
+      const bx = chartX0 + slot * i + (slot - barW) / 2;
+      const bh = Math.max(4, (g.gain / maxGain) * chartH);
+      const by = chartTop + (chartH - bh);
+      ctx.fillStyle = g.wave === (state.wave || 0) ? '#ffd76a' : '#3da5ff';
+      ctx.fillRect(bx, by, barW, bh);
+      ctx.font = FONT(12, 800);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(g.gain >= 1000 ? Math.round(g.gain / 100) / 10 + 'k' : String(g.gain), bx + barW / 2, by - 6);
+      ctx.font = FONT(12, 700);
+      ctx.fillStyle = 'rgba(232,236,255,0.75)';
+      ctx.fillText('N' + g.wave, bx + barW / 2, chartTop + chartH + 16);
+    });
+  } else {
+    ctx.font = FONT(13, 700);
+    ctx.fillStyle = 'rgba(232,236,255,0.6)';
+    ctx.fillText('No wave scores recorded', W / 2, 336);
+  }
   if (state.bestChainReplay && state.bestChainReplay.length) {
     // Mini replay of the biggest chain, frozen at its peak: its lantern
     // colours in order, drawn as tiny paper lanterns.
@@ -738,7 +865,7 @@ function drawGameOver(ctx, state) {
     const startX = W / 2 - ((n - 1) * 18);
     state.bestChainReplay.forEach((color, i) => {
       const cx = startX + i * 36;
-      const cy = 462;
+      const cy = 412;
       ctx.fillStyle = color;
       ctx.beginPath();
       ctx.ellipse(cx, cy, 11, 9.5, 0, 0, Math.PI * 2);
@@ -753,48 +880,61 @@ function drawGameOver(ctx, state) {
     });
     ctx.font = FONT(13, 700);
     ctx.fillStyle = 'rgba(232,236,255,0.75)';
-    ctx.fillText('YOUR BIGGEST CHAIN — FROZEN AT ITS PEAK', W / 2, 490);
+    ctx.fillText('YOUR BIGGEST CHAIN — FROZEN AT ITS PEAK', W / 2, 440);
   }
-  // Stage 2: feats earned this run, the next goal, the last 3 runs and
-  // the workshop purse (banked coins). The existing lines above stay
-  // where they were; only "Press R" moves down to make room.
+  // Stage 3 v2.1: feats earned this run (real counts, never "none yet"
+  // when any feat is open — the count is the truth), the next goal, the
+  // last runs from the stored history (bankRun sets state.runs in real
+  // play; a demo scene with an empty store falls back to this run's own
+  // summary, so the screen never claims a first festival when the run
+  // just ended), and the workshop purse.
   const feats = unlockedFeats(state);
+  const featText = 'FEATS ' + feats.length + '/12:  ' +
+    (feats.length ? feats.map((f) => f.icon + ' ' + f.name).join('   ·   ') : 'none yet — light a chain of 5 to start');
   ctx.font = FONT(14, 800);
+  if (ctx.measureText(featText).width > 1040) ctx.font = FONT(12, 800);
   ctx.fillStyle = '#ffd76a';
-  ctx.fillText(
-    feats.length
-      ? 'FEATS:  ' + feats.map((f) => f.icon + ' ' + f.name).join('   ·   ')
-      : 'FEATS:  none yet — light a chain of 5 to start',
-    W / 2,
-    524,
-  );
+  ctx.fillText(featText, W / 2, 470);
   ctx.font = FONT(14, 700);
   ctx.fillStyle = '#2de2a6';
-  ctx.fillText(nextGoal(state), W / 2, 550);
+  ctx.fillText(nextGoal(state), W / 2, 494);
   const purse = state.purse || { coins: 0, runs: 0 };
   ctx.font = FONT(12, 800);
   ctx.fillStyle = 'rgba(232,236,255,0.75)';
-  ctx.fillText('LAST RUNS  ·  WORKSHOP PURSE: ' + purse.coins + ' COINS', W / 2, 578);
-  const runs = state.runs || [];
+  ctx.fillText('LAST RUNS  ·  WORKSHOP PURSE: ' + purse.coins + ' COINS', W / 2, 520);
+  let runs = state.runs || [];
+  if (!runs.length) {
+    // No stored history (demo scene, empty store): the run that just
+    // ended is the one honest row — the same shape bankRun writes.
+    runs = [{
+      score: state.score || 0,
+      wave: state.wave || 0,
+      date: shortDate(),
+      difficulty: (state.difficulty || 'festival').toUpperCase(),
+    }];
+  }
   ctx.font = FONT(13, 700);
   ctx.fillStyle = '#ffffff';
-  if (runs.length) {
-    runs.forEach((run, i) => {
-      ctx.fillText(
-        (i + 1) + '.  ' + Number(run.score || 0).toLocaleString('en-US') +
-        '  ·  NIGHT ' + (run.wave || 0) + '  ·  ' + (run.date || '') + '  ·  ' + (run.difficulty || ''),
-        W / 2,
-        600 + i * 20,
-      );
-    });
-  } else {
-    ctx.fillText('No earlier runs yet — this is your first festival.', W / 2, 600);
-  }
-  const blink = 0.6 + 0.4 * Math.sin(state.time * 4);
-  ctx.globalAlpha = blink;
-  ctx.font = FONT(26, 800);
-  ctx.fillStyle = '#ffffff';
-  ctx.fillText('Press R to restart', W / 2, 690);
+  runs.slice(0, 3).forEach((run, i) => {
+    ctx.fillText(
+      (i + 1) + '.  ' + Number(run.score || 0).toLocaleString('en-US') +
+      '  ·  NIGHT ' + (run.wave || 0) + '  ·  ' + (run.date || '') + '  ·  ' + (run.difficulty || ''),
+      W / 2,
+      540 + i * 20,
+    );
+  });
+  // Stage 3 v2.1: PRESS R as a solid gold pill — dark text on gold,
+  // no blink fade, the highest-contrast restart cue on the screen.
+  ctx.fillStyle = '#ffd76a';
+  ctx.strokeStyle = '#fff2c0';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(W / 2 - 150, 612, 300, 42, 10);
+  ctx.fill();
+  ctx.stroke();
+  ctx.font = FONT(22, 800);
+  ctx.fillStyle = '#231a05';
+  ctx.fillText('PRESS R TO RESTART', W / 2, 641);
   ctx.restore();
   void ROCKET_BLAST;
   void GROUND_Y;
