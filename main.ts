@@ -1,19 +1,26 @@
-// A working best-game-01 entry (Node 22, standard library only): the game is this directory's
-// game/ folder, plain static files a desktop browser loads offline (game/index.html and its ES
-// modules, no library and no network request), and the program hands it in. It copies game/ and
-// screenshots/ from beside this file to /output and writes /output/dossier.json, the summary the
-// judge reads, with the vendored make.fun library. A starting point, not a winner: Block Dodger, a
-// plain 2D canvas game where a paddle dodges falling blocks and catches coins, with a title screen,
-// score, lives and levels, game over and restart, flat colours and no sound. Build your own game
-// (any genre, any library you vendor under game/, or none), put your 3 or 4 PNG or JPEG screenshots
-// in screenshots/ (the first by name is the cover) and run it.
+// BOOM BLOOM — main.ts (best-arcade-game-20261201-2000)
+// The entry program for a chain-reaction fireworks arcade game: the game
+// is this directory's game/ folder, plain static files a desktop browser
+// loads offline (game/index.html and its ES modules, no library and no
+// network request), and this program hands it in. It copies game/ and
+// screenshots/ from beside this file to /output and writes
+// /output/dossier.json, the summary the judge reads, with the vendored
+// make.fun library.
+//
+// BOOM BLOOM in one line: aim a rocket at a sky full of paper lanterns,
+// light one, and watch the chain reaction bloom — same-colour streaks pay
+// CHROMA x2, all five pentatonic colours pay RAINBOW x1.5, chains of 12+
+// paint a Grand Finale across the sky, and every fifth wave THE MOON
+// rises with shield rings that only a chain of 8+ can crack. Soot
+// lanterns fall on the town: defuse them with a direct rocket hit (+100)
+// or they break your chain (-200, -3) and cost a house when they land.
 //
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, lstatSync, openSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
@@ -22,6 +29,33 @@ import { DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES, DossierError, GAME_PATH_MAX_BYTE
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
+// ---- BOOM BLOOM pre-flight (authored for this entry) ----
+// Fail fast with a plain message when the entry is incomplete, before
+// anything is copied: the game page must exist and screenshots/ must hold
+// 3 or 4 JPEG/PNG shots. This is a local sanity check only — the grader's
+// own gate (buildDossier + the sealed scorer) still decides validity.
+function preflight(): string[] {
+  const shots = readdirSync(join(here, 'screenshots'))
+    .filter((name) => !name.startsWith('.') && /\.(png|jpe?g)$/i.test(name))
+    .sort();
+  const problems: string[] = [];
+  if (!existsSync(join(here, 'game', 'index.html'))) {
+    problems.push('main.ts: game/index.html is missing (the page a browser opens)');
+  }
+  if (shots.length < 3 || shots.length > 4) {
+    problems.push(`main.ts: screenshots/ holds ${shots.length} images (need 3 or 4)`);
+  }
+  for (const name of shots) {
+    const bytes = statSync(join(here, 'screenshots', name)).size;
+    if (bytes > 262144) problems.push(`main.ts: screenshots/${name} is ${bytes} bytes (max 262144)`);
+  }
+  return problems;
+}
+const preflightProblems = preflight();
+if (preflightProblems.length > 0) {
+  for (const line of preflightProblems) console.error(line);
+  process.exit(1);
+}
 mkdirSync(out, { recursive: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
 mkdirSync(join(out, 'screenshots'), { recursive: true });
@@ -39,10 +73,11 @@ const caps: DossierCaps = {
   game_path_max_bytes: 1000,
 };
 try {
-  writeFileSync(
-    join(out, 'dossier.json'),
-    buildDossier(out, caps),
-  );
+  const dossier = buildDossier(out, caps);
+  writeFileSync(join(out, 'dossier.json'), dossier);
+  // BOOM BLOOM: one line of proof on a good run — the dossier's byte size
+  // is what the gate compares byte for byte on its second run.
+  console.log(`BOOM BLOOM: dossier.json written (${dossier.length} bytes) to ${out}`);
 } catch (err) {
   if (!(err instanceof DossierError)) throw err;
   // buildDossier stops at its first refusal; print every one, each path with the cap it is over, and exit 1. The

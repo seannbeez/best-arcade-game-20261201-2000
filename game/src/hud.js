@@ -26,7 +26,10 @@ export function drawHUD(ctx, state) {
   drawChainCounter(ctx, state);
   drawBanner(ctx, state);
   drawPopups(ctx, state);
-  if (state.paused) drawPaused(ctx);
+  // The debug scenes (?scene=) freeze the sim with paused = true so a
+  // screenshot catches the peak frame; state.sceneFreeze marks that
+  // freeze, and the PAUSED veil must not cover the shot it exists to take.
+  if (state.paused && !state.sceneFreeze) drawPaused(ctx);
 }
 
 function drawScore(ctx, state) {

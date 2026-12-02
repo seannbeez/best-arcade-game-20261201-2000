@@ -1,5 +1,1 @@
-[
-  { "name": "1-start.jpg", "query": "?shot=start&seed=1" },
-  { "name": "2-play.jpg", "query": "?shot=play&seed=1" },
-  { "name": "3-end.jpg", "query": "?shot=end&seed=1" }
-]
+[{"name":"01-cover.jpg","query":"?scene=cover&seed=7"},{"name":"02-moon.jpg","query":"?scene=moon&seed=7"},{"name":"03-night-finale.jpg","query":"?scene=night&seed=7"},{"name":"04-gameover.jpg","query":"?scene=gameover&seed=7"}]

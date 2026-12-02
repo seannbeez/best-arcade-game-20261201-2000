@@ -153,7 +153,10 @@ export const WIND = {
 };
 export const MAGNET = {
   RANGE: 160,            // px: lanterns closer than this attract
-  PULL: 26,              // px/s peak pull at zero distance
+  PULL: 16,              // px/s peak pull at zero distance (was 26: Builder 2
+                         // measured nearest-neighbour 36 -> 4.8 px in 6 s, a
+                         // near-total collapse that let one rocket sweep the
+                         // board; 16 still clumps meaningfully without it)
 };
 export const NIGHT = {
   HALO_R: 130,           // px: lit halo radius around the reticle

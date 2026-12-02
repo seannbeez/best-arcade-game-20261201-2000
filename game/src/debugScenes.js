@@ -68,6 +68,9 @@ function buildScene(handle, name, seed) {
   handle.resetGame();
   state.paused = false;
   state.demoShot = true; // scene runs never pollute saved bests
+  // sceneFreeze hides the PAUSED veil (hud.js) while the scene is frozen
+  // for its screenshot; it clears on the next resetGame (fresh state).
+  state.sceneFreeze = true;
   if (name === 'cover') return sceneCover(handle, STEP);
   if (name === 'moon') return sceneMoon(handle, STEP);
   if (name === 'night') return sceneNight(handle, STEP);
@@ -77,6 +80,20 @@ function buildScene(handle, name, seed) {
 
 function stepN(handle, n) {
   for (let i = 0; i < n; i++) handle.step(handle.state, handle.STEP);
+}
+
+// Freeze-frame cleanup, run just before a scene pauses for its shot.
+// Popups, the red house-lost flash and the shake are transients: in live
+// play they fade within ~1 s, but a frozen frame catches them mid-flight
+// and they pile over the middle of the picture. Clearing them changes no
+// game state — chain, score, explosions, finale pattern and boss rings
+// stay exactly as the real run left them. `keepBig` names the one big
+// popup the shot may keep ('GRAND FINALE!' or the moon hint); every other
+// big popup is dropped, small +points popups near their lanterns stay.
+function freezeFrame(state, keepBig) {
+  state.flash = 0;
+  state.shake = 0;
+  state.popups = state.popups.filter((p) => !p.big || p.text === keepBig);
 }
 
 // Recolour the lanterns nearest (x, y) to one colour so a chain through
@@ -116,6 +133,7 @@ function sceneCover(handle, STEP) {
     if (state.bestChain >= 17 && state.explosions.length >= 5) break;
     if (state.waveState !== 'active' && state.waveState !== 'intro') break;
   }
+  freezeFrame(state, 'GRAND FINALE!');
   state.paused = true;
   return state;
 }
@@ -156,7 +174,8 @@ function sceneMoon(handle, STEP) {
     }
     state.popups.push({ x: 640, y: 470, text: 'CHAIN 8+ TO CRACK', color: '#ffd76a', t: 0, life: 3, big: true });
   }
-  stepN(handle, 12);
+    stepN(handle, 12);
+  freezeFrame(state, 'CHAIN 8+ TO CRACK');
   state.paused = true;
   return state;
 }
@@ -194,6 +213,7 @@ function sceneNight(handle, STEP) {
     if (state.chain.entries.length >= 12) triggerFinale(state);
   }
   stepN(handle, 36); // finale peak: pattern + rings + embers
+  freezeFrame(state, 'GRAND FINALE!');
   state.paused = true;
   return state;
 }
