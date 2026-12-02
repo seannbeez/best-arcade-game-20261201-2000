@@ -5,7 +5,7 @@
 // right, rockets bottom left, Hang Time bar bottom right, launcher above
 // the skyline (drawn in render.js via main.js).
 
-import { W, H, GROUND_Y, ROCKET_BLAST, WIN_CONDITION, DIFFICULTIES, DIFFICULTY_IDS, COLORS, COLOR_HEX, SHELL_IDS, shellFor, nightName, nightLabel, moonPhaseFor, expectedTypeCounts, waveSpec, sootSpeed } from './config.js';
+import { W, H, GROUND_Y, ROCKET_BLAST, WIN_CONDITION, DIFFICULTIES, DIFFICULTY_IDS, COLORS, COLOR_HEX, SHELL_IDS, shellFor, nightName, moonPhaseFor, expectedTypeCounts, waveSpec, sootSpeed } from './config.js';
 import { ROAD_NAMES, drawRoadMiniStrip } from './road.js';
 import { moonWeakPointText } from './bosses.js';
 import { drawDraftScreen } from './draft.js';
@@ -56,7 +56,6 @@ export function drawHUD(ctx, state) {
   drawScore(ctx, state);
   drawWave(ctx, state);
   drawHouses(ctx, state);
-  drawWinLosePills(ctx, state);
   const panelVisible = drawIncomingPanel(ctx, state);
   drawRoadMiniStrip(ctx, state, state.time);
   drawRuleBanner(ctx, state);
@@ -86,9 +85,6 @@ function drawScore(ctx, state) {
   ctx.fillText(String(state.score).padStart(6, '0'), W / 2 + 2, 12);
   ctx.fillStyle = '#ffffff';
   ctx.fillText(String(state.score).padStart(6, '0'), W / 2, 10);
-  ctx.font = FONT(13, 700);
-  ctx.fillStyle = 'rgba(232,236,255,0.75)';
-  ctx.fillText('S C O R E', W / 2, 60);
   ctx.restore();
 }
 
@@ -96,10 +92,10 @@ function drawWave(ctx, state) {
   ctx.save();
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  ctx.font = FONT(26, 800);
+  ctx.font = FONT(28, 800);
   ctx.fillStyle = '#ffffff';
   ctx.fillText('NIGHT ' + String(state.wave).padStart(2, '0'), 24, 14);
-  ctx.font = FONT(13, 700);
+  ctx.font = FONT(16, 700);
   ctx.fillStyle = 'rgba(232,236,255,0.75)';
   if (state.boss && !state.boss.dead) {
     // Boss night: Moon HP + rings left replace the quota line, and the
@@ -113,7 +109,7 @@ function drawWave(ctx, state) {
     ctx.fillStyle = '#f2efff';
     ctx.fillRect(24, 66, 150 * k, 6);
     const phase = moonPhaseFor(state.boss.hp, state.boss.maxHp);
-    ctx.font = FONT(12, 700);
+    ctx.font = FONT(16, 700);
     ctx.fillStyle = '#ffd76a';
     // Stage 1 v2.1 — kept short on purpose: the full line ran under the
     // centred rule banner. Same facts (phase, 10-s rain, 6-s feed).
@@ -133,45 +129,15 @@ function drawWave(ctx, state) {
     ctx.fillRect(24, 66, 150, 6);
     ctx.fillStyle = k >= 1 ? '#2de2a6' : '#ffb400';
     ctx.fillRect(24, 66, 150 * k, 6);
-    // Festival countdown to the Grand Finale — text only, no real clock.
-    ctx.font = FONT(12, 700);
-    ctx.fillStyle = '#ffd76a';
-    ctx.fillText(nightLabel(state.wave), 24, 82);
+    // No countdown line here: the road strip's "NIGHT N OF 7" carries
+    // it, and this line ran under the rule banner.
   }
   ctx.restore();
 }
 
-// Small rounded pill, width measured from the text so translations never
-// clip. (cx, y) is the pill's top-centre; height is fixed at 22 px.
-function drawPill(ctx, cx, y, text, fg, bg, border) {
-  ctx.save();
-  ctx.font = FONT(12, 800);
-  const w = Math.ceil(ctx.measureText(text).width) + 24;
-  const h = 22;
-  const x = cx - w / 2;
-  ctx.fillStyle = bg;
-  ctx.strokeStyle = border;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.roundRect(x, y, w, h, 11);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = fg;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(text, cx, y + h / 2 + 1);
-  ctx.restore();
-  return w;
-}
-
-// Stage 1, item 3 — WIN / LOSE pills in the top bar. They flank the
-// centre score (WIN centred ~410, LOSE ~870) so they never cover the
-// score, the wave label, or the houses; the text is the WIN_CONDITION.
-function drawWinLosePills(ctx, state) {
-  void state;
-  drawPill(ctx, 380, 14, 'WIN · ' + WIN_CONDITION.winText, '#2de2a6', 'rgba(45,226,166,0.14)', '#2de2a6');
-  drawPill(ctx, 900, 14, 'LOSE · ' + WIN_CONDITION.loseText, '#ff5a5f', 'rgba(255,90,95,0.14)', '#ff5a5f');
-}
+// Stage 1 v2.1-rebuild: the WIN / LOSE pills are gone — the top bar
+// belongs to the score, the rule banner and the chain block. The win /
+// lose rules still print on the title GOAL panel.
 
 // Stage 1, item 6 — INCOMING panel: what the NEXT night brings. Slim
 // right rail under the houses, y 88..246, so it never covers the middle
@@ -347,7 +313,7 @@ function drawHouses(ctx, state) {
   }
   ctx.textAlign = 'right';
   ctx.textBaseline = 'top';
-  ctx.font = FONT(14, 800);
+  ctx.font = FONT(20, 800);
   ctx.fillStyle = 'rgba(232,236,255,0.9)';
   ctx.fillText('HOUSES ' + state.houses + '/5', W - 24, 54);
   ctx.restore();
@@ -368,12 +334,12 @@ function drawRockets(ctx, state) {
     ctx.closePath();
     ctx.fill();
   }
-  ctx.font = FONT(12, 700);
+  ctx.font = FONT(16, 700);
   ctx.fillStyle = 'rgba(232,236,255,0.75)';
   ctx.fillText('ROCKETS', 28, H - 44);
   // Stage 2: the run's coin counter (reroll currency) rides with the
   // rockets — visible every wave, never covering the board.
-  ctx.font = FONT(13, 800);
+  ctx.font = FONT(16, 800);
   ctx.fillStyle = '#ffd76a';
   ctx.fillText('◆ COINS ' + (state.coins || 0), 28, H - 64);
   ctx.restore();
@@ -390,7 +356,7 @@ function drawHangBar(ctx, state) {
   const k = state.hang.meter / 100;
   ctx.fillStyle = state.hang.active ? '#3da5ff' : '#b06bff';
   ctx.fillRect(x, y, w * k, h);
-  ctx.font = FONT(12, 700);
+  ctx.font = FONT(16, 700);
   ctx.textAlign = 'right';
   ctx.fillStyle = 'rgba(232,236,255,0.85)';
   ctx.fillText('HANG TIME [SHIFT]' + (state.hang.active ? ' — SLOWED' : ''), W - 24, y - 8);
@@ -433,7 +399,7 @@ function drawShellDock(ctx, state) {
     ctx.roundRect(b.x, b.y, b.w, b.h, 8);
     ctx.fill();
     ctx.stroke();
-    ctx.font = FONT(14, 800);
+    ctx.font = FONT(16, 800);
     ctx.fillStyle = empty ? 'rgba(232,236,255,0.45)' : isSelected ? '#ffd76a' : shell.color;
     ctx.fillText('[' + shell.key + '] ' + shell.name + ' ' + shellCountText(state, id), b.x + b.w / 2, b.y + b.h / 2 + 1);
   }
@@ -445,7 +411,7 @@ function drawChainCounter(ctx, state) {
   if (!state.chain.active && n === 0) return;
   const pulse = state.chainPulse || 0;
   const scale = 1 + pulse * 0.35;
-  // Stage 1 v2.1 — giant chain, 76 px, with the multiplier tag BESIDE
+  // Stage 1 v2.1 — giant chain, 96 px, with the multiplier tag BESIDE
   // it on the same baseline, the whole block centred: "CHAIN 18" +
   // "×1.5 RAINBOW", never stacked. Shared baseline y176 keeps the block
   // clear of the finale pattern (heart top y245) and 10 px above the red
@@ -459,7 +425,7 @@ function drawChainCounter(ctx, state) {
   ctx.scale(scale, scale);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
-  ctx.font = FONT(76, 800);
+  ctx.font = FONT(96, 800);
   const mainText = 'CHAIN ' + n;
   const mainW = ctx.measureText(mainText).width;
   ctx.font = FONT(28, 800);
@@ -468,13 +434,13 @@ function drawChainCounter(ctx, state) {
   const totalW = mainW + gap + tagW;
   const x = -totalW / 2;
   ctx.fillStyle = 'rgba(0,0,0,0.55)';
-  ctx.font = FONT(76, 800);
+  ctx.font = FONT(96, 800);
   ctx.fillText(mainText, x + 3, 3);
   if (tagText) {
     ctx.font = FONT(28, 800);
     ctx.fillText(tagText, x + mainW + gap + 3, 3);
   }
-  ctx.font = FONT(76, 800);
+  ctx.font = FONT(96, 800);
   ctx.fillStyle = n >= 5 ? '#ffd76a' : '#ffffff';
   ctx.fillText(mainText, x, 0);
   if (tagText) {
@@ -501,18 +467,18 @@ function drawRuleBanner(ctx, state) {
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
-  ctx.font = FONT(20, 800);
+  ctx.font = FONT(28, 800);
   const w = Math.ceil(ctx.measureText(text).width) + 36;
   const x = W / 2 - w / 2;
   ctx.fillStyle = 'rgba(4,6,20,0.5)';
   ctx.strokeStyle = 'rgba(255,215,106,0.45)';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.roundRect(x, 76, w, 28, 14);
+  ctx.roundRect(x, 64, w, 40, 14);
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(text, W / 2, 80);
+  ctx.fillText(text, W / 2, 68);
   ctx.restore();
 }
 
@@ -562,7 +528,7 @@ function drawPopups(ctx, state, top) {
     const k = 1 - p.t / p.life;
     const alpha = Math.max(0, Math.min(1, k * 2));
     const y = top + row * rowH;
-    ctx.font = FONT(18, 800);
+    ctx.font = FONT(20, 800);
     let text = p.text;
     let w = Math.ceil(ctx.measureText(text).width) + 24;
     const maxW = 480;
@@ -829,7 +795,7 @@ function drawGameOver(ctx, state) {
   // Per-night bar chart (same conventions as victory.js): gains from
   // gameOverGains, gold for the final wave, values in k.
   const gains = gameOverGains(state);
-  ctx.font = FONT(13, 800);
+  ctx.font = FONT(16, 800);
   ctx.fillStyle = '#ffd76a';
   ctx.fillText('SCORE BY NIGHT', W / 2, 296);
   if (gains.length) {
@@ -846,15 +812,15 @@ function drawGameOver(ctx, state) {
       const by = chartTop + (chartH - bh);
       ctx.fillStyle = g.wave === (state.wave || 0) ? '#ffd76a' : '#3da5ff';
       ctx.fillRect(bx, by, barW, bh);
-      ctx.font = FONT(12, 800);
+      ctx.font = FONT(16, 800);
       ctx.fillStyle = '#ffffff';
       ctx.fillText(g.gain >= 1000 ? Math.round(g.gain / 100) / 10 + 'k' : String(g.gain), bx + barW / 2, by - 6);
-      ctx.font = FONT(12, 700);
+      ctx.font = FONT(16, 700);
       ctx.fillStyle = 'rgba(232,236,255,0.75)';
       ctx.fillText('N' + g.wave, bx + barW / 2, chartTop + chartH + 16);
     });
   } else {
-    ctx.font = FONT(13, 700);
+    ctx.font = FONT(16, 700);
     ctx.fillStyle = 'rgba(232,236,255,0.6)';
     ctx.fillText('No wave scores recorded', W / 2, 336);
   }
@@ -878,7 +844,7 @@ function drawGameOver(ctx, state) {
       ctx.fillStyle = '#2a1c10';
       ctx.fillRect(cx - 4, cy - 11, 8, 3);
     });
-    ctx.font = FONT(13, 700);
+    ctx.font = FONT(16, 700);
     ctx.fillStyle = 'rgba(232,236,255,0.75)';
     ctx.fillText('YOUR BIGGEST CHAIN — FROZEN AT ITS PEAK', W / 2, 440);
   }
@@ -891,15 +857,14 @@ function drawGameOver(ctx, state) {
   const feats = unlockedFeats(state);
   const featText = 'FEATS ' + feats.length + '/12:  ' +
     (feats.length ? feats.map((f) => f.icon + ' ' + f.name).join('   ·   ') : 'none yet — light a chain of 5 to start');
-  ctx.font = FONT(14, 800);
-  if (ctx.measureText(featText).width > 1040) ctx.font = FONT(12, 800);
+  ctx.font = FONT(16, 800);
   ctx.fillStyle = '#ffd76a';
   ctx.fillText(featText, W / 2, 470);
-  ctx.font = FONT(14, 700);
+  ctx.font = FONT(16, 700);
   ctx.fillStyle = '#2de2a6';
   ctx.fillText(nextGoal(state), W / 2, 494);
   const purse = state.purse || { coins: 0, runs: 0 };
-  ctx.font = FONT(12, 800);
+  ctx.font = FONT(16, 800);
   ctx.fillStyle = 'rgba(232,236,255,0.75)';
   ctx.fillText('LAST RUNS  ·  WORKSHOP PURSE: ' + purse.coins + ' COINS', W / 2, 520);
   let runs = state.runs || [];
@@ -913,7 +878,7 @@ function drawGameOver(ctx, state) {
       difficulty: (state.difficulty || 'festival').toUpperCase(),
     }];
   }
-  ctx.font = FONT(13, 700);
+  ctx.font = FONT(16, 700);
   ctx.fillStyle = '#ffffff';
   runs.slice(0, 3).forEach((run, i) => {
     ctx.fillText(

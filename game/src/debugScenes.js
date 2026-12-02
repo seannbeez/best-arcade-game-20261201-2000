@@ -20,7 +20,7 @@ import { igniteLantern } from './lanterns.js';
 import { addToChain } from './chain.js';
 import { triggerFinale } from './finale.js';
 import { damageShieldSegment, bossSegmentsLeft } from './bosses.js';
-import { loadRuns, runSummary } from './feats.js';
+import { loadPurse, loadRuns, runSummary } from './feats.js';
 
 export const SCENES = ['cover', 'moon', 'night', 'gameover', 'draft', 'victory'];
 
@@ -96,6 +96,8 @@ function stepN(handle, n) {
 function freezeFrame(state, keepBig) {
   state.flash = 0;
   state.shake = 0;
+  state.banner = null; // the GRAND FINALE banner is a 6th text block:
+  // the frozen cover keeps score, rule banner, chain, strip, houses.
   state.popups = state.popups.filter((p) => !p.big || p.text === keepBig);
 }
 
@@ -114,22 +116,38 @@ function forceChromaCluster(state, x, y, colorName, count) {
   return near.length;
 }
 
-// COVER (v2.1): Night 7 "GRAND FINALE AT THE RIVER", played for real
-// from the same cumulative base the victory screen shows (N1–N6 =
-// 41,800 — the victory run's waveScores, so cover and victory agree),
-// houses 4 (3 + the extra house earned at 20,000), coins 19. The
-// Night-7 moment itself is live sim: clearing chains burn the board
-// down, a real chain is topped up to 12, the real finale fires (heart,
-// 12 % 4 = 0), and the mass ignition pushes the chain toward 18. The
-// frame freezes at the peak.
-// KEY DECISION (Builder A, verified in finale.js triggerFinale): the
-// finale defuses ALL Soot the instant it fires, and wave 7 spawns no
-// more Soot — so live Soot + the red "SOOT LANDS IN 3 s" strip CANNOT
-// share a frame with the heart pattern + chain 18. This scene chooses
-// the finale peak (chain 18, heart, ~49k): the cover spec's headline.
-// The strip is verified separately (probe frame, not a submitted shot).
-// The mutator is the real Night 7 one (MAGNET, mutatorForWave(7)) —
-// no NIGHT override: a real Night 7 never has a NIGHT sky.
+// The most-isolated idle lantern (fewest neighbours within 160 px,
+// then fewest inside a blast), returned as the lantern itself so the
+// scene can aim a rocket at it or ignite it directly. Clearing
+// rockets aim AT it so drift cannot push it out of the blast.
+function findIsolatedLantern(state) {
+  const R = { standard: 18, big: 28, gold: 20 };
+  let best = null;
+  let bestWide = Infinity;
+  let bestNear = Infinity;
+  for (const l of state.lanterns) {
+    if (l.state !== 'idle' || l.type === 'soot' || l.type === 'boss' || l.type === 'shield') continue;
+    let near = 0;
+    let wide = 0;
+    for (const m of state.lanterns) {
+      if (m === l || m.state !== 'idle' || m.type === 'soot' || m.type === 'boss' || m.type === 'shield') continue;
+      const d = Math.hypot(m.x - l.x, m.y - l.y);
+      if (d < 78 + (R[m.type] || 18)) near++;
+      if (d < 160) wide++;
+    }
+    if (wide < bestWide || (wide === bestWide && near < bestNear)) { best = l; bestWide = wide; bestNear = near; }
+  }
+  return best;
+}
+
+// COVER (v2.1-rebuild): Night 7, same N1–N6 base as victory (41,800),
+// houses 4, coins 23. Isolated clearing chains burn the board to
+// exactly 18 idle, a real chain is topped up to 12, the real finale
+// fires (heart, 12 % 4 = 0) and mass-ignites the 6 idle left: chain
+// 18, the victory run's best chain. SOOT LIMIT (finale.js): the finale
+// defuses ALL Soot the instant it fires, and wave 7 spawns Soot only
+// at wave start — live Soot + the red strip CANNOT share a frame with
+// the heart + chain 18. The strip is proven by the probe frame.
 function sceneCover(handle, STEP) {
   const { state } = handle;
   handle.startWave(state, 7);
@@ -144,7 +162,7 @@ function sceneCover(handle, STEP) {
   ];
   state.houses = 4;
   state.housesEarned = 1;
-  state.coins = 19;
+  state.coins = 23;
   state.bestChain = 12;
   state.bestChainEver = 12;
   state.recipes = ['moon-pick', 'gold-rush'];
@@ -152,33 +170,30 @@ function sceneCover(handle, STEP) {
   state.input.mouseY = 300;
   stepN(handle, 90); // intro drifts in
   const idleNonSoot = () => state.lanterns.filter((l) => l.type !== 'soot' && l.type !== 'boss' && l.type !== 'shield' && l.state === 'idle').length;
-  // Clear the board down first: the finale mass-ignites every idle
-  // lantern, so the frozen chain is 12 + idle-at-finale. One rocket at
-  // a time was tried (launcher.rocket guard) and made it WORSE: on the
-  // MAGNET-clumped board a single chain eats all 22 lanterns, the wave
-  // clears with no finale at all (score ~62k, empty sky). The volley
-  // version is deterministic across seeds (chain 22, heart, ~48.3k on
-  // 8/8 seeds probed): the cascade trips the finale with the board
-  // still full, and the mass ignition takes it to 22. Chain 22
-  // overshoots the 18 target (+4) and the victory run's best chain
-  // (18) — reported honestly; the alternative (seed 8, chain 12) is
-  // worse on every target and fragile. If a clearing chain trips the
-  // finale early, take that frame as-is.
+  // Burn to exactly 18 idle with the most-isolated lanterns: a big
+  // spot on the MAGNET board cascades to 12 and trips the finale
+  // early with the board full (v2.1: chain 22). One rocket is kept
+  // for the final chain. If a clearing chain still trips the finale,
+  // or the burn overshoots below 18, this seed yields chain < 18 —
+  // the staging script probes seeds and keeps one that lands 18.
   let guard = 0;
-  while (idleNonSoot() > 14 && guard++ < 3000) {
+  while (idleNonSoot() > 18 && guard++ < 3000) {
     if (state.finalePattern) break;
-    if (!state.chain.active && state.explosions.length === 0 && state.rocketsLeft > 0) {
-      const spot = findIgnitionSpot(state.lanterns);
+    if (!state.chain.active && state.explosions.length === 0 && state.rocketsLeft > 1) {
+      const spot = findIsolatedLantern(state);
+      if (!spot) break;
       handle.launch(spot.x, spot.y);
     }
     handle.step(state, STEP);
     if (state.waveState !== 'active' && state.waveState !== 'intro') break;
   }
-  // Final chain: launch, wait for the live ignition, top up to exactly
-  // 12 through the real ignition path, then fire the real finale.
-  if (!state.finalePattern && state.rocketsLeft > 0) {
-    const spot = findIgnitionSpot(state.lanterns);
-    handle.launch(spot.x, spot.y);
+  // Final chain: small spot, top up to exactly 12 through the real
+  // ignition path, then the real finale. Guard: only fire when 18 or
+  // fewer idle remain, so the mass ignition cannot push the chain past
+  // the victory run's best chain (18).
+  if (!state.finalePattern && state.rocketsLeft > 0 && idleNonSoot() <= 18) {
+    const spot = findIsolatedLantern(state);
+    if (spot) handle.launch(spot.x, spot.y);
     guard = 0;
     while (!state.chain.active && guard++ < 150) handle.step(state, STEP);
     if (state.chain.active && state.chain.entries.length < 12) {
@@ -197,6 +212,9 @@ function sceneCover(handle, STEP) {
       if (state.chain.entries.length >= 12 && !state.finalePattern) triggerFinale(state);
     }
   }
+  // Re-seed the coins: staging play may light gold (+coins), but the
+  // cover shows the victory run's economy (23). Same seeding as above.
+  state.coins = 23;
   stepN(handle, 24); // finale peak: pattern + rings + embers
   freezeFrame(state, 'GRAND FINALE!');
   state.paused = true;
@@ -372,7 +390,10 @@ function sceneVictory(handle, STEP) {
     { score: summary.score, wave: summary.wave, date: summary.date, difficulty: summary.difficulty.toUpperCase() },
     ...loadRuns(),
   ].slice(0, 3);
-  state.purse = { coins: 41, runs: 2 };
+  // Purse: the real stored purse plus this run's 23 coins — the same
+  // arithmetic bankRun() performs, without persisting (demoShot).
+  const stored = loadPurse();
+  state.purse = { coins: stored.coins + (state.coins || 0), runs: stored.runs + 1 };
   state.endlessUnlocked = true;
   handle.enterVictory('night7');
   state.paused = true;

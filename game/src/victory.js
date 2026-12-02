@@ -166,7 +166,7 @@ export function drawVictoryScreen(ctx, state) {
   grad.addColorStop(1, '#b06bff');
   ctx.fillStyle = grad;
   ctx.fillText('THE SKY IS IN BLOOM', W / 2, 26);
-  ctx.font = FONT(15, 800);
+  ctx.font = FONT(16, 800);
   ctx.fillStyle = '#2de2a6';
   ctx.fillText(victoryReasonText(v.reason), W / 2, 88);
 
@@ -182,14 +182,14 @@ export function drawVictoryScreen(ctx, state) {
   ctx.font = FONT(72, 800);
   ctx.fillStyle = gradeColors[v.grade] || '#ffffff';
   ctx.fillText(v.grade, 200, 152);
-  ctx.font = FONT(13, 800);
+  ctx.font = FONT(16, 800);
   ctx.fillStyle = '#ffd76a';
   ctx.fillText('GRADE', 200, 258);
-  ctx.font = FONT(13, 700);
+  ctx.font = FONT(16, 700);
   ctx.fillStyle = 'rgba(232,236,255,0.85)';
   ctx.fillText(v.gradeText, 200, 278);
 
-  ctx.font = FONT(15, 800);
+  ctx.font = FONT(16, 800);
   ctx.fillStyle = 'rgba(232,236,255,0.75)';
   ctx.fillText('FINAL SCORE', 700, 128);
   ctx.font = FONT(64, 800);
@@ -200,7 +200,7 @@ export function drawVictoryScreen(ctx, state) {
     ctx.fillStyle = '#2de2a6';
     ctx.fillText('★ NEW BEST! ★', 700, 224);
   }
-  ctx.font = FONT(14, 700);
+  ctx.font = FONT(16, 700);
   ctx.fillStyle = 'rgba(232,236,255,0.85)';
   ctx.fillText('Wave ' + (state.wave || 0) + '  ·  ' + String(state.difficulty || 'festival').toUpperCase() + '  ·  Houses left: ' + (state.houses || 0), 700, 258);
 
@@ -220,7 +220,7 @@ export function drawVictoryScreen(ctx, state) {
     ctx.roundRect(cx, cy, cellW, cellH, 8);
     ctx.fill();
     ctx.stroke();
-    ctx.font = FONT(14, 800);
+    ctx.font = FONT(16, 800);
     ctx.fillStyle = 'rgba(232,236,255,0.65)';
     ctx.fillText(cell.label, cx + cellW / 2, cy + 6);
     ctx.font = FONT(22, 800);
@@ -233,7 +233,7 @@ export function drawVictoryScreen(ctx, state) {
   const chartH = 68;
   const chartX0 = 120;
   const chartX1 = 1160;
-  ctx.font = FONT(13, 800);
+  ctx.font = FONT(16, 800);
   ctx.fillStyle = '#ffd76a';
   ctx.fillText('SCORE BY NIGHT', W / 2, chartY);
   const gains = v.gains || [];
@@ -247,15 +247,15 @@ export function drawVictoryScreen(ctx, state) {
       const by = chartY + 24 + (chartH - bh);
       ctx.fillStyle = g.wave === 7 || g.wave === 10 ? '#ffd76a' : '#3da5ff';
       ctx.fillRect(bx, by, barW, bh);
-      ctx.font = FONT(12, 800);
+      ctx.font = FONT(16, 800);
       ctx.fillStyle = '#ffffff';
-      ctx.fillText(g.gain >= 1000 ? Math.round(g.gain / 100) / 10 + 'k' : String(g.gain), bx + barW / 2, by - 15);
-      ctx.font = FONT(12, 700);
+      ctx.fillText(g.gain >= 1000 ? Math.round(g.gain / 100) / 10 + 'k' : String(g.gain), bx + barW / 2, by - 19);
+      ctx.font = FONT(16, 700);
       ctx.fillStyle = 'rgba(232,236,255,0.75)';
       ctx.fillText('N' + g.wave, bx + barW / 2, chartY + 24 + chartH + 4);
     });
   } else {
-    ctx.font = FONT(13, 700);
+    ctx.font = FONT(16, 700);
     ctx.fillStyle = 'rgba(232,236,255,0.6)';
     ctx.fillText('No wave scores recorded', W / 2, chartY + 40);
   }
@@ -264,10 +264,10 @@ export function drawVictoryScreen(ctx, state) {
   // Kept below the chart's N-labels (chart bottom ~544) with a clear gap.
   const colY = 562;
   ctx.textAlign = 'left';
-  ctx.font = FONT(14, 800);
+  ctx.font = FONT(16, 800);
   ctx.fillStyle = '#ffd76a';
   ctx.fillText('FEATS  ' + v.featsCount + '/' + v.featsTotal, 90, colY);
-  ctx.font = FONT(14, 700);
+  ctx.font = FONT(16, 700);
   ctx.fillStyle = '#ffffff';
   const featText = v.feats.length
     ? v.feats.map((f) => f.icon + ' ' + f.name).join('   ·   ')
@@ -293,10 +293,10 @@ export function drawVictoryScreen(ctx, state) {
   ctx.fillText(goalText, 90 + goalW / 2, goalY + 8);
   ctx.textAlign = 'left';
 
-  ctx.font = FONT(14, 800);
+  ctx.font = FONT(16, 800);
   ctx.fillStyle = '#ffd76a';
   ctx.fillText('LAST 3 RUNS  ·  PURSE ' + v.purseCoins + ' COINS', 700, colY);
-  ctx.font = FONT(14, 700);
+  ctx.font = FONT(16, 700);
   ctx.fillStyle = '#ffffff';
   if (v.runs.length) {
     v.runs.forEach((run, i) => {

@@ -75,7 +75,7 @@ export function drawRoadStrip(ctx, state, currentNight, t) {
   ctx.moveTo(ROAD_FIRST_X, ROAD_NODE_Y);
   ctx.lineTo(ROAD_LAST_X, ROAD_NODE_Y);
   ctx.stroke();
-  ctx.font = '800 12px "Trebuchet MS", "Segoe UI", Verdana, sans-serif';
+  ctx.font = '800 16px "Trebuchet MS", "Segoe UI", Verdana, sans-serif';
   ctx.fillStyle = '#ffd76a';
   ctx.fillText('F E S T I V A L   R O A D', W / 2, 8);
   for (const node of nodes) {
@@ -87,7 +87,7 @@ export function drawRoadStrip(ctx, state, currentNight, t) {
       ctx.arc(x, y, 13, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#1a0f33';
-      ctx.font = '800 14px "Trebuchet MS", "Segoe UI", Verdana, sans-serif';
+      ctx.font = '800 16px "Trebuchet MS", "Segoe UI", Verdana, sans-serif';
       ctx.fillText('✓', x, y - 9);
     } else if (node.status === 'active') {
       const pulse = 3 + 2 * Math.sin((t || 0) * 4);
@@ -101,7 +101,7 @@ export function drawRoadStrip(ctx, state, currentNight, t) {
       ctx.arc(x, y, 13, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#1a0f33';
-      ctx.font = '800 13px "Trebuchet MS", "Segoe UI", Verdana, sans-serif';
+      ctx.font = '800 16px "Trebuchet MS", "Segoe UI", Verdana, sans-serif';
       ctx.fillText(String(node.night), x, y - 8);
     } else {
       ctx.strokeStyle = 'rgba(232,236,255,0.45)';
@@ -110,10 +110,10 @@ export function drawRoadStrip(ctx, state, currentNight, t) {
       ctx.arc(x, y, 13, 0, Math.PI * 2);
       ctx.stroke();
       ctx.fillStyle = 'rgba(232,236,255,0.6)';
-      ctx.font = '800 13px "Trebuchet MS", "Segoe UI", Verdana, sans-serif';
+      ctx.font = '800 16px "Trebuchet MS", "Segoe UI", Verdana, sans-serif';
       ctx.fillText(String(node.night), x, y - 8);
     }
-    ctx.font = '700 12px "Trebuchet MS", "Segoe UI", Verdana, sans-serif';
+    ctx.font = '700 16px "Trebuchet MS", "Segoe UI", Verdana, sans-serif';
     ctx.fillStyle = node.status === 'done' ? '#ffd76a' : node.status === 'active' ? '#ffffff' : 'rgba(232,236,255,0.55)';
     ctx.fillText(node.name.toUpperCase(), x, y + 22);
   }
@@ -133,7 +133,7 @@ export function drawRoadMiniStrip(ctx, state, t) {
   ctx.save();
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  ctx.font = '800 14px "Trebuchet MS", "Segoe UI", Verdana, sans-serif';
+  ctx.font = '800 20px "Trebuchet MS", "Segoe UI", Verdana, sans-serif';
   ctx.fillStyle = '#ffd76a';
   ctx.fillText(wave > 7 ? 'BEYOND THE FINALE' : 'NIGHT ' + wave + ' OF 7', 24, 106);
   const cy = 142;
@@ -153,7 +153,7 @@ export function drawRoadMiniStrip(ctx, state, t) {
       ctx.arc(x, cy, 10, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#1a0f33';
-      ctx.font = '800 12px "Trebuchet MS", "Segoe UI", Verdana, sans-serif';
+      ctx.font = '800 16px "Trebuchet MS", "Segoe UI", Verdana, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText('✓', x, cy - 8);
       ctx.textAlign = 'left';
@@ -169,7 +169,7 @@ export function drawRoadMiniStrip(ctx, state, t) {
       ctx.arc(x, cy, 10, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#1a0f33';
-      ctx.font = '800 12px "Trebuchet MS", "Segoe UI", Verdana, sans-serif';
+      ctx.font = '800 16px "Trebuchet MS", "Segoe UI", Verdana, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(String(node.night), x, cy - 8);
       ctx.textAlign = 'left';
@@ -180,7 +180,7 @@ export function drawRoadMiniStrip(ctx, state, t) {
       ctx.arc(x, cy, 10, 0, Math.PI * 2);
       ctx.stroke();
       ctx.fillStyle = 'rgba(232,236,255,0.6)';
-      ctx.font = '800 12px "Trebuchet MS", "Segoe UI", Verdana, sans-serif';
+      ctx.font = '800 16px "Trebuchet MS", "Segoe UI", Verdana, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(String(node.night), x, cy - 8);
       ctx.textAlign = 'left';
