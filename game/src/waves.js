@@ -1,0 +1,103 @@
+// BOOM BLOOM — waves.js
+// Wave director: builds a wave from the table, tracks quota, and decides
+// when a wave ends. Wave flow per wave:
+//   intro (1.4 s, non-blocking banner, lanterns drift in from the sides)
+//   -> active (play) -> clear (banner + bonus) or missed-quota (house lost)
+//   -> next wave intro ...
+// A wave ends when no non-soot lantern remains OR rockets are 0 and no
+// chain is active. Quota missed -> lose 1 house, banner "THE SKY WENT DARK".
+// Builder 2: add mutators / boss spawns in startWave() via mutatorForWave()
+// and BOSS_WAVE from config — the director already passes wave + spec.
+
+import { waveSpec, mutatorForWave, COLORS } from './config.js';
+import { LAYOUTS, assignTypes, ensureSolvable } from './patterns.js';
+import { makeLantern } from './lanterns.js';
+
+export const INTRO_SECONDS = 1.4;
+
+export function startWave(state, waveNum) {
+  const spec = waveSpec(waveNum);
+  const rng = state.rng;
+  const layout = LAYOUTS[spec.pattern] || LAYOUTS.scatter;
+  let spots = layout(rng, spec.lanterns);
+  const typed = assignTypes(rng, spots);
+  const solved = ensureSolvable(typed, rng);
+  spots = solved.spots;
+
+  const lanterns = [];
+  // Colours cycle through the pentatonic set in shuffled order so every
+  // wave has all 5 colours available for a RAINBOW chain.
+  const palette = rng.shuffle(COLORS.map((c) => c.name));
+  spots.forEach((s, i) => {
+    const color = s.type === 'soot' ? null : palette[i % palette.length];
+    const l = makeLantern(s.type, color, s.x, s.y, s.pattern, s.phase);
+    // Drift-in: lanterns start offset horizontally and ease to baseX in
+    // render/update via l.enter (1 -> 0 over the intro).
+    l.enter = 1;
+    l.enterFrom = i % 2 === 0 ? -420 : 420;
+    lanterns.push(l);
+  });
+  // Soot lanterns: spawn at the top, they fall (main.js moves them).
+  for (let i = 0; i < spec.soot; i++) {
+    const x = rng.range(120, 1160);
+    const s = makeLantern('soot', null, x, rng.range(60, 140), 'soot', 0);
+    s.enter = 0;
+    s.enterFrom = 0;
+    lanterns.push(s);
+  }
+
+  state.wave = waveNum;
+  state.waveSpec = spec;
+  state.mutator = mutatorForWave(waveNum);
+  state.lanterns = lanterns;
+  state.rocketsLeft = spec.rockets;
+  state.rocketsFiredThisWave = 0;
+  state.waveLanternTotal = spec.lanterns;
+  state.waveIgnited = 0;
+  state.waveState = 'intro';
+  state.waveTimer = INTRO_SECONDS;
+  state.waveTime = 0;
+  state.banner = { text: 'WAVE ' + waveNum, sub: spec.pattern.toUpperCase(), t: INTRO_SECONDS };
+}
+
+// Called every fixed step while mode === 'play'. Returns an event string
+// ('clear' | 'missed' | null) when the wave just ended; main.js banks the
+// bonus / removes the house and starts the next wave after the banner.
+export function updateWave(state, dtScaled) {
+  if (state.waveState === 'intro') {
+    state.waveTimer -= dtScaled;
+    if (state.waveTimer <= 0) {
+      state.waveState = 'active';
+      state.banner = null;
+    }
+    return null;
+  }
+  if (state.waveState !== 'active') return null;
+
+  const nonSootLeft = state.lanterns.some((l) => l.type !== 'soot' && (l.state === 'idle' || l.state === 'fused'));
+  const chainLive = state.chain.active && (state.lanterns.some((l) => l.state === 'fused') || state.explosions.some((e) => e.fromChain));
+  const rocketFlying = !!state.launcher.rocket;
+
+  if (!nonSootLeft) {
+    // Board cleared: wait only for a live chain / flying rocket to settle.
+    if (chainLive || rocketFlying) return null;
+  } else {
+    // Lanterns remain: the wave ends only when out of rockets and quiet.
+    if (state.rocketsLeft > 0 || chainLive || rocketFlying) return null;
+  }
+
+  // Wave over: all non-soot lanterns gone (clear) or out of rockets with
+  // lanterns still up. Quota decides clear vs missed.
+  const quotaNeed = Math.ceil(state.waveLanternTotal * state.waveSpec.quota);
+  const cleared = state.waveIgnited >= quotaNeed;
+  state.waveState = cleared ? 'clear' : 'missed';
+  state.waveTimer = INTRO_SECONDS;
+  return cleared ? 'clear' : 'missed';
+}
+
+// Quota progress for the HUD (0..1).
+export function quotaProgress(state) {
+  if (!state.waveSpec) return 0;
+  const need = Math.ceil(state.waveLanternTotal * state.waveSpec.quota);
+  return Math.min(1, state.waveIgnited / Math.max(1, need));
+}
