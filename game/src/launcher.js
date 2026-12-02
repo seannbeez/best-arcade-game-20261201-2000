@@ -6,7 +6,7 @@
 // while it flies. Detonation is reported through callbacks so main.js owns
 // the explosion + chain bookkeeping (no circular imports).
 
-import { LAUNCHER_MIN_X, LAUNCHER_MAX_X, LAUNCHER_Y, LAUNCHER_SPEED, ROCKET_SPEED, LAUNCH_COOLDOWN, ROCKET_BLAST } from './config.js';
+import { LAUNCHER_MIN_X, LAUNCHER_MAX_X, LAUNCHER_Y, LAUNCHER_SPEED, ROCKET_SPEED, LAUNCH_COOLDOWN, shellFor } from './config.js';
 import { moveLeft, moveRight } from './input.js';
 
 export function createLauncher() {
@@ -31,21 +31,25 @@ export function updateLauncher(launcher, input, dt) {
 
 // Try to launch a rocket at (tx, ty). Returns true when a rocket left the
 // launcher. `canLaunch` is main.js's gate (mode === 'play', rockets left).
-export function tryLaunch(launcher, tx, ty, canLaunch) {
+// `shellId` (Stage 3) is stamped on the rocket so the blast it makes is
+// the shell picked at launch time, even if the player switches mid-flight.
+export function tryLaunch(launcher, tx, ty, canLaunch, shellId) {
   if (launcher.rocket) return false;
   if (launcher.cooldown > 0) return false;
   if (!canLaunch) return false;
   const dx = tx - launcher.x;
   const dy = ty - launcher.y;
   const angle = Math.atan2(dy, dx);
-  launcher.rocket = { x: launcher.x, y: launcher.y - 14, tx, ty, angle, speed: ROCKET_SPEED };
+  launcher.rocket = { x: launcher.x, y: launcher.y - 14, tx, ty, angle, speed: ROCKET_SPEED, shell: shellFor(shellId).id };
   launcher.cooldown = LAUNCH_COOLDOWN;
   return true;
 }
 
 // Advance the rocket. Returns 'arrived' | 'flying' | 'none'.
-// `onDetonate(x, y, blast)` is called by main.js when it arrives; early
-// detonation is requested via detonateEarly() below.
+// `onDetonate(x, y, blast, shell)` is called by main.js when it arrives;
+// early detonation is requested via detonateEarly() below. The blast
+// passed is the shell's own radius (main.js reads the full pattern from
+// shells.js); SPARK keeps the v1 ROCKET_BLAST exactly.
 export function updateRocket(launcher, dt, onDetonate) {
   const r = launcher.rocket;
   if (!r) return 'none';
@@ -56,8 +60,9 @@ export function updateRocket(launcher, dt, onDetonate) {
   if (dist <= step) {
     const x = r.tx;
     const y = r.ty;
+    const shell = r.shell;
     launcher.rocket = null;
-    onDetonate(x, y, ROCKET_BLAST);
+    onDetonate(x, y, shellFor(shell).blast, shell);
     return 'arrived';
   }
   r.x += (dx / dist) * step;
@@ -72,7 +77,7 @@ export function detonateEarly(launcher, onDetonate) {
   const r = launcher.rocket;
   if (!r) return false;
   launcher.rocket = null;
-  onDetonate(r.x, r.y, ROCKET_BLAST);
+  onDetonate(r.x, r.y, shellFor(r.shell).blast, r.shell);
   return true;
 }
 

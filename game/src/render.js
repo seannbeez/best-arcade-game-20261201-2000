@@ -7,8 +7,9 @@
 // Screen shake is applied by main.js via ctx.translate before calling
 // drawWorld(); this module only draws inside the shaken frame.
 
-import { W, H, GROUND_Y, SOOT_HEX, SOOT_RIM, ROCKET_BLAST } from './config.js';
+import { W, H, GROUND_Y, SOOT_HEX, SOOT_RIM } from './config.js';
 import { explosionAlpha } from './explosions.js';
+import { shellBlastPattern, selectedShell } from './shells.js';
 
 let skyGrad = null;
 
@@ -619,17 +620,22 @@ function drawParticles(ctx, state) {
   ctx.restore();
 }
 
-// Hang Time: dashed circle at the cursor showing the rocket blast radius.
+// Hang Time: dashed preview at the cursor showing the SELECTED shell's
+// blast pattern (Stage 3): one circle for SPARK, four small circles for
+// CROSSETTE, a vertical column for LANCE.
 function drawPredictedBlast(ctx, state) {
   const x = state.input.mouseX;
   const y = state.input.mouseY;
+  const pattern = shellBlastPattern(selectedShell(state));
   ctx.save();
   ctx.strokeStyle = 'rgba(255,255,255,0.85)';
   ctx.setLineDash([8, 8]);
   ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(x, y, ROCKET_BLAST, 0, Math.PI * 2);
-  ctx.stroke();
+  for (const b of pattern) {
+    ctx.beginPath();
+    ctx.arc(x + b.dx, y + b.dy, b.blast, 0, Math.PI * 2);
+    ctx.stroke();
+  }
   ctx.setLineDash([]);
   ctx.fillStyle = 'rgba(255,255,255,0.9)';
   ctx.beginPath();

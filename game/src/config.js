@@ -15,6 +15,43 @@ export const ROCKET_SPEED = 900;      // px/s, straight to target point
 export const ROCKET_BLAST = 78;       // rocket detonation blast radius
 export const LAUNCH_COOLDOWN = 0.2;   // s between launches
 export const FUSE_SECONDS = 0.12;     // ~7 ticks at 60 Hz; longer in Hang Time (time scale)
+
+// SHELL DOCK (Stage 3, item 2 — Builder 3). Three rocket shells, picked
+// with keys 1/2/3 or Q/E (or a dock click) during play. Each shell has
+// its own blast pattern, fuse and per-wave stock — the numbers below are
+// the single source of truth; shells.js turns them into blast lists.
+//   SPARK     — the v1 rocket: one blast, radius 78, unlimited stock.
+//   CROSSETTE — the blast splits into 4 small rings (blast 42 each) in
+//               a cross around the target: wider reach (55 + 42 = 97 px
+//               across), smaller rings, so sparse clusters chain worse.
+//   LANCE     — a long narrow column: 5 small blasts (blast 34) stacked
+//               vertically through the target, 208 px tall. It PIERCES
+//               Soot: a Lance blast never lights a Soot lantern at all,
+//               so it cannot break a chain — it shoots straight through.
+// Fuse is the fuse of lanterns a shell's rocket blast lights directly
+// (lanterns.js igniteLantern takes it as an optional 4th argument;
+// chain-propagated ignitions keep the default FUSE_SECONDS).
+export const SHELLS = {
+  spark: {
+    id: 'spark', name: 'SPARK', key: '1', color: '#ffd76a',
+    blast: 78, fuse: 0.12, perWave: Infinity,
+    blurb: 'ONE BLAST 78 · UNLIMITED',
+  },
+  crossette: {
+    id: 'crossette', name: 'CROSSETTE', key: '2', color: '#3da5ff',
+    blast: 42, fuse: 0.10, perWave: 3, subRings: 4, spread: 55,
+    blurb: '4 RINGS 42 · 3 / WAVE',
+  },
+  lance: {
+    id: 'lance', name: 'LANCE', key: '3', color: '#2de2a6',
+    blast: 34, fuse: 0.16, perWave: 2, column: 5, step: 52, pierce: true,
+    blurb: 'COLUMN 5x34 · PIERCES SOOT · 2 / WAVE',
+  },
+};
+export const SHELL_IDS = ['spark', 'crossette', 'lance'];
+export function shellFor(id) {
+  return SHELLS[id] || SHELLS.spark;
+}
 export const START_HOUSES = 3;
 export const MAX_HOUSES = 5;
 export const EXTRA_HOUSE_SCORES = [20000, 60000, 120000];

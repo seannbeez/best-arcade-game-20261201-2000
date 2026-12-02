@@ -5,9 +5,11 @@
 // right, rockets bottom left, Hang Time bar bottom right, launcher above
 // the skyline (drawn in render.js via main.js).
 
-import { W, H, GROUND_Y, ROCKET_BLAST, WIN_CONDITION, DIFFICULTIES, DIFFICULTY_IDS, COLORS, COLOR_HEX, nightName, nightLabel, moonPhaseFor, expectedTypeCounts, waveSpec } from './config.js';
+import { W, H, GROUND_Y, ROCKET_BLAST, WIN_CONDITION, DIFFICULTIES, DIFFICULTY_IDS, COLORS, COLOR_HEX, SHELL_IDS, shellFor, nightName, nightLabel, moonPhaseFor, expectedTypeCounts, waveSpec } from './config.js';
 import { moonWeakPointText } from './bosses.js';
 import { drawDraftScreen } from './draft.js';
+import { drawVictoryScreen } from './victory.js';
+import { selectedShell, shellCountText } from './shells.js';
 import { quotaNeeded } from './waves.js';
 import { nextGoal, unlockedFeats } from './feats.js';
 
@@ -38,6 +40,12 @@ export function drawHUD(ctx, state) {
     drawGameOver(ctx, state);
     return;
   }
+  // Stage 3: the victory screen is its own full screen (grade + score
+  // + chart + feats + runs + buttons), drawn by victory.js.
+  if (state.mode === 'victory') {
+    drawVictoryScreen(ctx, state);
+    return;
+  }
   // Stage 2: the between-wave draft has its own full screen (road strip
   // + 3 recipe cards + coins + reroll), drawn over the dimmed board.
   if (state.mode === 'draft') {
@@ -52,6 +60,7 @@ export function drawHUD(ctx, state) {
   drawSootWarning(ctx, state);
   drawRockets(ctx, state);
   drawHangBar(ctx, state);
+  drawShellDock(ctx, state);
   drawChainCounter(ctx, state);
   drawBanner(ctx, state);
   drawPopups(ctx, state);
@@ -320,6 +329,49 @@ function drawHangBar(ctx, state) {
   ctx.restore();
 }
 
+// Stage 3, item 2 — SHELL DOCK: three boxes, bottom centre (y 672..712),
+// clear of the rockets (bottom left) and the Hang Time bar (bottom
+// right). One line per shell: [key] NAME stock. The selected shell is
+// gold; an empty limited shell is dimmed with its count at x0. Clicking
+// a box selects it (main.js handlePlayInput); keys 1/2/3 / Q/E do the
+// same. SPARK is unlimited (∞), CROSSETTE 3/wave, LANCE 2/wave.
+export const SHELL_DOCK_BOXES = {
+  spark: { x: 390, y: 672, w: 160, h: 40 },
+  crossette: { x: 560, y: 672, w: 160, h: 40 },
+  lance: { x: 730, y: 672, w: 160, h: 40 },
+};
+export function shellDockAtPoint(x, y) {
+  for (const id of SHELL_IDS) {
+    const b = SHELL_DOCK_BOXES[id];
+    if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return id;
+  }
+  return null;
+}
+
+function drawShellDock(ctx, state) {
+  const selected = selectedShell(state);
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (const id of SHELL_IDS) {
+    const shell = shellFor(id);
+    const b = SHELL_DOCK_BOXES[id];
+    const isSelected = id === selected;
+    const empty = shellCountText(state, id) === 'x0';
+    ctx.fillStyle = isSelected ? 'rgba(255,215,106,0.22)' : 'rgba(255,255,255,0.06)';
+    ctx.strokeStyle = isSelected ? '#ffd76a' : empty ? 'rgba(255,90,95,0.55)' : 'rgba(232,236,255,0.35)';
+    ctx.lineWidth = isSelected ? 2.5 : 1.5;
+    ctx.beginPath();
+    ctx.roundRect(b.x, b.y, b.w, b.h, 8);
+    ctx.fill();
+    ctx.stroke();
+    ctx.font = FONT(14, 800);
+    ctx.fillStyle = empty ? 'rgba(232,236,255,0.45)' : isSelected ? '#ffd76a' : shell.color;
+    ctx.fillText('[' + shell.key + '] ' + shell.name + ' ' + shellCountText(state, id), b.x + b.w / 2, b.y + b.h / 2 + 1);
+  }
+  ctx.restore();
+}
+
 function drawChainCounter(ctx, state) {
   const n = state.chain.entries.length;
   if (!state.chain.active && n === 0) return;
@@ -490,7 +542,7 @@ function drawTitle(ctx, state) {
   ctx.textAlign = 'center';
   ctx.font = FONT(14, 700);
   ctx.fillStyle = 'rgba(232,236,255,0.85)';
-  ctx.fillText('Click / Space — launch & detonate   ·   A / D — move   ·   SHIFT — Hang Time', W / 2, 452);
+  ctx.fillText('Click / Space — launch & detonate   ·   A / D — move   ·   SHIFT — Hang Time   ·   1 / 2 / 3 — shell', W / 2, 452);
   ctx.fillText('Match colours for CHROMA x2 — all five colours for RAINBOW x1.5', W / 2, 474);
   ctx.fillText('Soot by rocket = defused (+100) · Soot in a chain breaks it (−200) · Soot on the ground costs a house', W / 2, 496);
   ctx.fillStyle = '#b06bff';

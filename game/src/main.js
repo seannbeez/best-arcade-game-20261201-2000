@@ -3,7 +3,7 @@
 // CONTRACT FOR BUILDER 2 — read this before touching the game.
 // ------------------------------------------------------------
 // `state` shape (created by createState, reset by resetGame):
-//   mode: 'title' | 'play' | 'draft' | 'gameover'; paused, muted (bool)
+//   mode: 'title' | 'play' | 'draft' | 'victory' | 'gameover'; paused, muted (bool)
 //   time: seconds since load (real, always advances); tick: fixed steps
 //   seed, rng: makeRng(seed) — the ONLY randomness in the sim
 //   score, bestScore, bestChain (this run), bestChainEver (all runs),
@@ -20,6 +20,10 @@
 //     sootCut/sootPenalty), feats {unlocked, goldLit} (feats.js),
 //     draft (the open draft offer or null), purse + runs (persisted,
 //     feats.js), sootLandedThisWave, housesLostRun, secondWindWave
+//   Stage 3 (v2) additions: shells {selected, counts} (shells.js),
+//     waveScores [{wave, score}] (victory chart), endless (bool, the
+//     run continued past a win), endlessUnlocked (persisted), victory
+//     (built screen data or null, victory.js)
 //   rocketsLeft, rocketsFiredThisWave
 //   launcher: {x, y, cooldown, rocket: null | {x,y,tx,ty,angle,speed}}
 //   lanterns: [lantern records — see lanterns.js header]
@@ -82,7 +86,7 @@ import { updateLanternMotion, findIgnitionSpot } from './patterns.js';
 import { startWave, updateWave } from './waves.js';
 import { createHang, timeScale, updateHang, resetHangRefund } from './hangtime.js';
 import { drawWorld } from './render.js';
-import { drawHUD, difficultyAtPoint } from './hud.js';
+import { drawHUD, difficultyAtPoint, shellDockAtPoint } from './hud.js';
 import { sootSpeed } from './config.js';
 import { applyMutator } from './mutators.js';
 import { updateBoss, damageShieldSegment, hitMoonCore, bossFail } from './bosses.js';
@@ -93,6 +97,8 @@ import { setupDebugScenes } from './debugScenes.js';
 import { hasRecipe } from './recipes.js';
 import { createDraft, rerollDraft, pickDraftCard, draftAtPoint } from './draft.js';
 import { createFeatState, updateFeats, bankRun, loadPurse, loadRuns, runSummary, recordWin } from './feats.js';
+import { createShellState, selectedShell, selectShell, cycleShell, consumeShell, canFireShell, shellBlastPattern, shellFuse, shellFor } from './shells.js';
+import { isVictoryClear, buildVictory, victoryAtPoint } from './victory.js';
 
 const STEP = 1 / 60;
 
@@ -214,7 +220,32 @@ export function createState(seed, canvas, input) {
     sootLandedThisWave: 0,
     housesLostRun: 0,
     secondWindWave: 0, // wave the once-per-wave Second Wind was used on
+    // Stage 3 (v2) additions: shells + victory + endless.
+    // shells: the dock state (selected shell + per-wave stock, shells.js);
+    //   refilled by startWave, spent when a rocket launches.
+    // waveScores: cumulative score snapshots at every wave clear, for
+    //   the victory screen's score-by-wave chart (victory.js).
+    // endless: true once the player CONTINUES past a victory (key E);
+    //   a run in endless never triggers victory again — it plays W11+
+    //   until the houses go dark. endlessUnlocked persists in
+    //   localStorage once any run has won, and unlocks the CONTINUE
+    //   button on later victory screens.
+    // victory: the built victory screen data (victory.js buildVictory)
+    //   or null while the run is still going.
+    shells: createShellState(),
+    waveScores: [],
+    endless: false,
+    endlessUnlocked: loadEndlessUnlocked(),
+    victory: null,
   };
+}
+
+function loadEndlessUnlocked() {
+  try {
+    return window.localStorage.getItem('boom-bloom-endless') === '1';
+  } catch {
+    return false;
+  }
 }
 
 function loadBest() {
@@ -341,9 +372,38 @@ function gameOver(state, cause) {
   sfx.bad();
 }
 
+// Stage 3 victory: a cleared Night 7 or a killed Night-10 Moon ends the
+// run in victory (step() calls this after the clear banner, never from
+// a draft or a missed wave). Order matters: newBest is read BEFORE
+// saveBest() overwrites the stored best, and the screen data is built
+// AFTER recordWin() banks the run, so LAST 3 RUNS already includes this
+// run. The win also unlocks ENDLESS (persisted) for this and later runs.
+// Never called twice: mode leaves 'play' on the first call.
+function enterVictory(state, reason) {
+  if (state.mode === 'victory') return;
+  const newBest = !state.demoShot && state.score > state.bestScore;
+  saveBest(state);
+  recordWin(state);
+  state.victory = buildVictory(state, reason, newBest);
+  state.mode = 'victory';
+  state.endlessUnlocked = true;
+  try {
+    window.localStorage.setItem('boom-bloom-endless', '1');
+  } catch { /* storage unavailable: unlock is session-only */ }
+  sfx.finale(12);
+}
+
 // ---------- ignition / explosion core ----------
-function detonateAt(state, x, y, blast, source, chainIndex) {
+function detonateAt(state, x, y, blast, source, chainIndex, opts) {
   const e = makeExplosion(x, y, blast, source, chainIndex);
+  // Stage 3 shells: a blast carries its shell id, its pierce flag
+  // (LANCE passes through Soot — explosions.js) and its fuse (the fuse
+  // of lanterns this blast lights directly — lanterns.js).
+  if (opts) {
+    if (opts.pierce) e.pierce = true;
+    if (opts.shell) e.shell = opts.shell;
+    if (typeof opts.fuse === 'number') e.fuse = opts.fuse;
+  }
   state.explosions.push(e);
   spawnBurst(state, x, y, '#ffd76a', 14, 200);
   if (blast >= 120) state.shake = Math.max(state.shake, 7);
@@ -352,6 +412,23 @@ function detonateAt(state, x, y, blast, source, chainIndex) {
   sfx.boom();
   // Ignite everything the fresh ring already touches.
   igniteFromExplosion(state, e);
+}
+
+// Stage 3: one rocket's detonation, by shell. SPARK is the v1 single
+// blast; CROSSETTE fires its 4 small rings; LANCE fires its 5-blast
+// piercing column. Each sub-blast is a real explosion, so chains,
+// cracks and Soot rules all run through the same code as a Spark hit.
+function detonateRocket(state, x, y, shellId) {
+  const shell = shellFor(shellId);
+  const fuse = shellFuse(shell.id);
+  const pattern = shellBlastPattern(shell.id);
+  for (const b of pattern) {
+    detonateAt(state, x + b.dx, y + b.dy, b.blast, 'rocket', 0, {
+      pierce: b.pierce,
+      shell: shell.id,
+      fuse,
+    });
+  }
 }
 
 function igniteFromExplosion(state, e) {
@@ -416,7 +493,9 @@ function igniteFromExplosion(state, e) {
       resetHangRefund(state.hang);
     }
     const index = state.chain.entries.length + 1;
-    if (igniteLantern(l, index, e.source)) {
+    // A rocket blast lights with its shell's fuse (e.fuse); chain blasts
+    // carry no fuse and keep the default FUSE_SECONDS (lanterns.js).
+    if (igniteLantern(l, index, e.source, e.fuse)) {
       const res = addToChain(state, l);
       state.waveIgnited += 1;
       state.score += scaledScore(state, res.points);
@@ -486,6 +565,9 @@ function onWaveEnd(state, result) {
     state.score += bonus;
     // Stage 2 coins: +5 per wave clear.
     state.coins = (state.coins || 0) + COIN_WAVE_CLEAR;
+    // Stage 3: cumulative score snapshot for the victory screen's
+    // score-by-wave chart (victory.js scoreGains).
+    state.waveScores.push({ wave: state.wave, score: state.score });
     // Stage 2 feats: night-owl (Night 5), one-shot, untouched.
     announceFeats(state, updateFeats(state, {
       type: 'wave-clear',
@@ -545,6 +627,14 @@ function step(state, dtReal) {
     updatePopups(state, dtReal);
     return;
   }
+  // Stage 3: the victory screen freezes the sim the same way — the run
+  // is over, only the buttons (R / S / E / M, or clicks) answer.
+  if (state.mode === 'victory') {
+    handleVictoryInput(state);
+    state.time += dtReal;
+    updatePopups(state, dtReal);
+    return;
+  }
   if (state.paused) {
     handlePausedInput(state);
     return;
@@ -591,6 +681,11 @@ function step(state, dtReal) {
         gameOver(state, state.cause || 'The town has no houses left.');
       } else if (state.waveState === 'bossfail' && state.bossOutcome === 'retry') {
         startWave(state, state.wave);
+      } else if (state.waveState === 'clear' && !state.endless && isVictoryClear(state.wave, 'clear')) {
+        // Stage 3: Night 7 clear or Night 10 Moon kill ends the run in
+        // victory instead of drifting into the next wave. An endless
+        // run (continued past a win) never triggers victory again.
+        enterVictory(state, state.wave === WIN_CONDITION.bossWave ? 'moon2' : 'night7');
       } else if (state.waveState === 'clear' && shouldDraft(state)) {
         enterDraft(state);
       } else {
@@ -605,8 +700,9 @@ function step(state, dtReal) {
 
   // Launcher + rocket (launcher moves in real time even in Hang Time).
   updateLauncher(state.launcher, state.input, dtReal);
-  updateRocket(state.launcher, dt, (x, y, blast) => {
-    detonateAt(state, x, y, blast, 'rocket', 0);
+  updateRocket(state.launcher, dt, (x, y, blast, shell) => {
+    void blast; // the shell's own pattern decides the blasts (shells.js)
+    detonateRocket(state, x, y, shell);
   });
 
   // Lantern motion + soot falling. Boss records are positioned by
@@ -715,8 +811,19 @@ function step(state, dtReal) {
 function launchRocket(state, tx, ty) {
   if (state.mode !== 'play' || state.paused) return false;
   if (state.rocketsLeft <= 0) return false;
-  const ok = tryLaunch(state.launcher, tx, ty, true);
+  // Stage 3 shells: fire the selected shell when it has stock; an empty
+  // limited shell falls back to SPARK (selectShell already refuses empty
+  // picks, so this is belt-and-braces for a stale selection). The shell
+  // is spent only when the rocket actually leaves (tryLaunch true) —
+  // a cooldown-blocked click must not eat a CROSSETTE.
+  let shell = selectedShell(state);
+  if (shell !== 'spark' && !canFireShell(state, shell)) {
+    shell = 'spark';
+    if (state.shells) state.shells.selected = 'spark';
+  }
+  const ok = tryLaunch(state.launcher, tx, ty, true, shell);
   if (ok) {
+    consumeShell(state, shell); // SPARK is unlimited: a no-op
     state.rocketsLeft -= 1;
     state.rocketsFiredThisWave += 1;
     state.stats.shotsFired += 1;
@@ -748,17 +855,32 @@ function handlePlayInput(state, dtReal) {
     if (code === 'KeyM') {
       sfx.muted = !sfx.muted;
     }
+    // Stage 3 shells: 1/2/3 pick a shell, Q/E cycle through the shells
+    // that still have stock. These keys only switch shells in play mode
+    // — the title screen uses 1/2/3 for difficulty, the draft for its
+    // cards, victory for its buttons — so the contexts never collide.
+    if (code === 'Digit1' || code === 'Numpad1') selectShell(state, 'spark');
+    if (code === 'Digit2' || code === 'Numpad2') selectShell(state, 'crossette');
+    if (code === 'Digit3' || code === 'Numpad3') selectShell(state, 'lance');
+    if (code === 'KeyQ') cycleShell(state, -1);
+    if (code === 'KeyE') cycleShell(state, 1);
     if (code === 'Space') {
       // Space with a rocket flying = early detonation; without one, launch
       // at the cursor (same as a click).
-      if (state.launcher.rocket) detonateEarly(state.launcher, (x, y, blast) => detonateAt(state, x, y, blast, 'rocket', 0));
+      if (state.launcher.rocket) detonateEarly(state.launcher, (x, y, blast, shell) => detonateRocket(state, x, y, shell));
       else launchRocket(state, input.mouseX, input.mouseY);
     }
   }
   for (const click of drainClicks(input)) {
-    void click;
+    // Stage 3: a click on the shell dock selects that shell instead of
+    // launching — the dock is the only click target at the bottom centre.
+    const dockHit = shellDockAtPoint(click.x, click.y);
+    if (dockHit) {
+      selectShell(state, dockHit);
+      continue;
+    }
     if (state.launcher.rocket) {
-      detonateEarly(state.launcher, (x, y, blast) => detonateAt(state, x, y, blast, 'rocket', 0));
+      detonateEarly(state.launcher, (x, y, blast, shell) => detonateRocket(state, x, y, shell));
     } else {
       launchRocket(state, input.mouseX, input.mouseY);
     }
@@ -808,6 +930,86 @@ function pickDraft(state, index) {
   startWave(state, state.wave + 1);
 }
 
+// Stage 3 victory input: R = run again (fresh seed), S = same seed,
+// E = continue endless (only when unlocked), M = back to the title.
+// Clicks on the four victory buttons do the same (victory.js).
+function handleVictoryInput(state) {
+  for (const code of drainKeyPresses(state.input)) {
+    if (code === 'KeyR') { resetGame(state); return; }
+    if (code === 'KeyS') { resetGameWithSeed(state, state.seed); return; }
+    if (code === 'KeyE') { continueEndless(state); return; }
+    if (code === 'KeyM') { goToTitle(state); return; }
+  }
+  for (const click of drainClicks(state.input)) {
+    const hit = victoryAtPoint(click.x, click.y);
+    if (!hit) continue;
+    if (hit === 'again') resetGame(state);
+    else if (hit === 'same') resetGameWithSeed(state, state.seed);
+    else if (hit === 'endless') continueEndless(state);
+    else if (hit === 'menu') goToTitle(state);
+    return;
+  }
+}
+
+// Stage 3 endless: keep playing from the next wave after the win. The
+// run never triggers victory again (state.endless), so waves 8+ / 11+
+// play until the houses go dark. The run was already banked at the
+// victory, so a later game over does not bank twice (feats.js guard).
+function continueEndless(state) {
+  if (!state.endlessUnlocked) return;
+  state.endless = true;
+  state.victory = null;
+  state.mode = 'play';
+  startWave(state, state.wave + 1);
+}
+
+// Same-seed replay (victory button S): a fresh run on the exact seed the
+// winning run started from, so the same waves deal again.
+function resetGameWithSeed(state, seed) {
+  const keepBest = state.bestScore;
+  const keepChainEver = state.bestChainEver;
+  const keepDifficulty = state.difficulty;
+  const keepDifficultyBests = state.difficultyBests;
+  const keepEndlessUnlocked = state.endlessUnlocked;
+  state.restartCount += 1;
+  const fresh = createState(seed, state.canvas, state.input);
+  Object.assign(state, fresh, {
+    input: state.input,
+    canvas: state.canvas,
+    bestScore: keepBest,
+    bestChainEver: keepChainEver,
+    difficulty: keepDifficulty,
+    difficultyBests: keepDifficultyBests,
+    scoreMult: difficultyFor(keepDifficulty).mult,
+    endlessUnlocked: keepEndlessUnlocked,
+    restartCount: state.restartCount,
+  });
+  state.mode = 'play';
+  startWave(state, 1);
+}
+
+// Back to the title screen (victory button M): a fresh state that keeps
+// the all-time bests, the difficulty and the endless unlock.
+function goToTitle(state) {
+  const keepBest = state.bestScore;
+  const keepChainEver = state.bestChainEver;
+  const keepDifficulty = state.difficulty;
+  const keepDifficultyBests = state.difficultyBests;
+  const keepEndlessUnlocked = state.endlessUnlocked;
+  const fresh = createState(state.seed, state.canvas, state.input);
+  Object.assign(state, fresh, {
+    input: state.input,
+    canvas: state.canvas,
+    bestScore: keepBest,
+    bestChainEver: keepChainEver,
+    difficulty: keepDifficulty,
+    difficultyBests: keepDifficultyBests,
+    scoreMult: difficultyFor(keepDifficulty).mult,
+    endlessUnlocked: keepEndlessUnlocked,
+  });
+  state.mode = 'title';
+}
+
 function handleTitleInput(state) {
   // Difficulty first: keys 1/2/3 (or a click on a difficulty box) only
   // switch the difficulty — they never start the game. Any other key or
@@ -846,6 +1048,7 @@ function resetGame(state) {
   const keepChainEver = state.bestChainEver;
   const keepDifficulty = state.difficulty;
   const keepDifficultyBests = state.difficultyBests;
+  const keepEndlessUnlocked = state.endlessUnlocked;
   const fresh = createState(seed, state.canvas, state.input);
   // Keep the same canvas/input objects and the all-time bests.
   Object.assign(state, fresh, {
@@ -856,6 +1059,7 @@ function resetGame(state) {
     difficulty: keepDifficulty,
     difficultyBests: keepDifficultyBests,
     scoreMult: difficultyFor(keepDifficulty).mult,
+    endlessUnlocked: keepEndlessUnlocked,
     restartCount: state.restartCount,
   });
   state.mode = 'play';
@@ -900,6 +1104,10 @@ function boot() {
     // victory screen, recordWin() to unlock the TYPHOON feat + bank.
     runSummary: () => runSummary(state),
     recordWin: () => recordWin(state),
+    // Stage 3 hooks (playtests, debugScenes.js): pick a shell, force the
+    // victory flow, continue endless.
+    selectShell: (id) => selectShell(state, id),
+    enterVictory: (reason) => enterVictory(state, reason || 'night7'),
   };
   window.__BOOM_BLOOM__ = debugHandle;
   setupDebugScenes(debugHandle);

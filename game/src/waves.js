@@ -17,6 +17,7 @@ import { spawnBoss } from './bosses.js';
 import { newChain } from './chain.js';
 import { hasRecipe } from './recipes.js';
 import { checkWaveStartFeats } from './feats.js';
+import { refillShells } from './shells.js';
 
 export const INTRO_SECONDS = 1.4;
 
@@ -86,6 +87,8 @@ export function startWave(state, waveNum) {
   if (isBossWave(waveNum)) spawnBoss(state);
   // Stage 2 recipe 'steady-hand': +1 rocket every wave.
   state.rocketsLeft = spec.rockets + (hasRecipe(state, 'steady-hand') ? 1 : 0);
+  // Stage 3 shells: limited shells refill every wave (SPARK is unlimited).
+  refillShells(state);
   state.rocketsFiredThisWave = 0;
   state.waveLanternTotal = spec.lanterns;
   state.waveIgnited = 0;

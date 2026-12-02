@@ -40,7 +40,26 @@ import {
   ensureSolvable,
 } from '../game/src/patterns.js';
 import { makeRng, hashSeed } from '../game/src/rng.js';
-import { EXTRA_HOUSE_SCORES } from '../game/src/config.js';
+import { EXTRA_HOUSE_SCORES, SHELLS } from '../game/src/config.js';
+import {
+  createShellState,
+  refillShells,
+  shellBlastPattern,
+  shellFuse,
+  selectShell,
+  cycleShell,
+  consumeShell,
+  canFireShell,
+  shellCountText,
+  selectedShell,
+} from '../game/src/shells.js';
+import { createDraft, drawDraftOffer, rerollDraft } from '../game/src/draft.js';
+import { isVictoryClear, gradeFor, scoreGains, buildVictory } from '../game/src/victory.js';
+import { RECIPES, applyRecipe, hasRecipe } from '../game/src/recipes.js';
+import { quotaNeeded } from '../game/src/waves.js';
+import { createFeatState, recordWin } from '../game/src/feats.js';
+import { makeExplosion, explosionIgnites } from '../game/src/explosions.js';
+import { damageShieldSegment } from '../game/src/bosses.js';
 
 // ---------- ignitionPoints: 10 x chain index k x type factor ----------
 // Factors live in config.js: standard 1, big 2, gold 3.
@@ -301,4 +320,274 @@ test('rng: same seed replays the same stream, hashSeed is stable', () => {
   for (let i = 0; i < 20; i++) assert.equal(a.next(), b.next());
   assert.equal(hashSeed('boom-bloom'), hashSeed('boom-bloom'));
   assert.notEqual(hashSeed('boom-bloom'), hashSeed('boom-blooom'));
+});
+
+// ---------- Stage 3: shells ----------
+// SPARK is the v1 rocket (one blast 78, fuse 0.12, unlimited); CROSSETTE
+// splits into 4 rings of 42 in a cross; LANCE is a 5-blast piercing
+// column of 34s. Config is the single source of truth for the numbers.
+test('shells: config table — spark 78/unlimited, crossette 3/wave, lance 2/wave', () => {
+  assert.equal(SHELLS.spark.blast, 78);
+  assert.equal(SHELLS.spark.fuse, 0.12);
+  assert.equal(SHELLS.spark.perWave, Infinity);
+  assert.equal(SHELLS.crossette.blast, 42);
+  assert.equal(SHELLS.crossette.perWave, 3);
+  assert.equal(SHELLS.lance.blast, 34);
+  assert.equal(SHELLS.lance.perWave, 2);
+  assert.equal(SHELLS.lance.pierce, true);
+});
+
+test('shells: blast patterns — spark 1x78, crossette 4x42 cross, lance 5x34 column', () => {
+  assert.deepEqual(shellBlastPattern('spark'), [{ dx: 0, dy: 0, blast: 78, pierce: false }]);
+  const cross = shellBlastPattern('crossette');
+  assert.equal(cross.length, 4);
+  assert.ok(cross.every((b) => b.blast === 42 && b.pierce === false));
+  assert.deepEqual(
+    cross.map((b) => [b.dx, b.dy]).sort(),
+    [[-55, 0], [0, -55], [0, 55], [55, 0]].sort(),
+  );
+  const lance = shellBlastPattern('lance');
+  assert.equal(lance.length, 5);
+  assert.ok(lance.every((b) => b.blast === 34 && b.pierce === true && b.dx === 0));
+  assert.deepEqual(lance.map((b) => b.dy), [-104, -52, 0, 52, 104]);
+  // Each shell has its own fuse.
+  assert.equal(shellFuse('spark'), 0.12);
+  assert.equal(shellFuse('crossette'), 0.10);
+  assert.equal(shellFuse('lance'), 0.16);
+});
+
+test('shells: stock — spark never runs out, limited shells spend and refill per wave', () => {
+  const state = { shells: createShellState() };
+  assert.equal(selectedShell(state), 'spark');
+  assert.equal(shellCountText(state, 'spark'), '∞');
+  assert.equal(shellCountText(state, 'crossette'), 'x3');
+  assert.equal(shellCountText(state, 'lance'), 'x2');
+  // SPARK consumes nothing.
+  assert.equal(consumeShell(state, 'spark'), true);
+  assert.equal(shellCountText(state, 'spark'), '∞');
+  // CROSSETTE spends down to 0, then refuses.
+  assert.equal(consumeShell(state, 'crossette'), true);
+  assert.equal(consumeShell(state, 'crossette'), true);
+  assert.equal(consumeShell(state, 'crossette'), true);
+  assert.equal(canFireShell(state, 'crossette'), false);
+  assert.equal(consumeShell(state, 'crossette'), false);
+  // Refill restores the per-wave stock.
+  refillShells(state);
+  assert.equal(shellCountText(state, 'crossette'), 'x3');
+  assert.equal(shellCountText(state, 'lance'), 'x2');
+});
+
+test('shells: selection — empty shells refuse, Q/E cycles and skips empties', () => {
+  const state = { shells: createShellState() };
+  assert.equal(selectShell(state, 'lance'), true);
+  assert.equal(selectedShell(state), 'lance');
+  // Empty LANCE out, then selecting it refuses and keeps SPARK.
+  state.shells.counts.lance = 0;
+  assert.equal(selectShell(state, 'spark'), true);
+  assert.equal(selectShell(state, 'lance'), false);
+  assert.equal(selectedShell(state), 'spark');
+  // Cycle skips the empty LANCE: spark -> crossette -> spark.
+  assert.equal(cycleShell(state, 1), 'crossette');
+  assert.equal(cycleShell(state, 1), 'spark');
+  assert.equal(cycleShell(state, -1), 'crossette');
+});
+
+// ---------- Stage 3: LANCE pierce ----------
+test('shells: LANCE pierce — a piercing blast never lights Soot, a plain blast does', () => {
+  const pierce = makeExplosion(640, 300, 34, 'rocket', 0);
+  pierce.pierce = true;
+  const soot = { state: 'idle', type: 'soot', x: 640, y: 300, radius: 20 };
+  const std = { state: 'idle', type: 'standard', x: 640, y: 300, radius: 18 };
+  assert.equal(explosionIgnites(pierce, soot), false);
+  assert.equal(explosionIgnites(pierce, std), true);
+  const plain = makeExplosion(640, 300, 78, 'rocket', 0);
+  assert.equal(explosionIgnites(plain, soot), true);
+});
+
+// ---------- Stage 3: Moon Pick crack rule ----------
+function fakeBossState(crackAt) {
+  const segA = { ringIndex: 0, state: 'idle', x: 640, y: 120 };
+  const segB = { ringIndex: 0, state: 'idle', x: 700, y: 120 };
+  const ring = { index: 0, segments: [{ alive: true, lantern: segA }, { alive: true, lantern: segB }] };
+  return {
+    rng: makeRng(1),
+    particles: [],
+    popups: [],
+    time: 100,
+    recipeMods: crackAt ? { crackAt } : {},
+    boss: { dead: false, x: 640, y: 250, rings: [ring], deadRings: [], crackHintAt: -10 },
+    segA,
+  };
+}
+
+test('shells: Moon Pick — chain 6 cracks with the recipe, needs 8 without it', () => {
+  const plain = fakeBossState(0);
+  assert.deepEqual(damageShieldSegment(plain, plain.segA, 6), { cracked: false, hint: true });
+  const cracked = damageShieldSegment(plain, plain.segA, 8);
+  assert.equal(cracked.cracked, true);
+  assert.equal(cracked.ringBroken, false);
+  assert.equal(cracked.segmentsLeft, 1);
+  const picked = fakeBossState(6);
+  const ev = damageShieldSegment(picked, picked.segA, 6);
+  assert.equal(ev.cracked, true);
+  assert.equal(ev.segmentsLeft, 1);
+});
+
+// ---------- Stage 3: draft determinism ----------
+test('draft: same seed + wave offers the same 3 cards; different seeds vary', () => {
+  const offer = (seed) => {
+    const state = { seed, wave: 1, recipes: [] };
+    return createDraft(state).offer;
+  };
+  assert.deepEqual(offer(1234), offer(1234));
+  assert.deepEqual(offer(777), offer(777));
+  // Different seeds do not all deal the same hand (fixed seeds, no flake:
+  // 12 draws from a 12-recipe pool must vary).
+  const seen = new Set();
+  for (let s = 1; s <= 12; s++) seen.add(offer(s).join(','));
+  assert.ok(seen.size > 1, '12 different seeds dealt identical offers');
+  // Every offer is 3 distinct real recipes.
+  for (let s = 1; s <= 12; s++) {
+    const o = offer(s);
+    assert.equal(o.length, 3);
+    assert.equal(new Set(o).size, 3);
+    assert.ok(o.every((id) => RECIPES.some((r) => r.id === id)));
+  }
+});
+
+test('draft: reroll spends 5 coins and never repeats the replaced offer', () => {
+  const state = { seed: 1234, wave: 2, recipes: [], coins: 20, draft: null };
+  state.draft = createDraft(state);
+  const first = state.draft.offer.slice();
+  const res = rerollDraft(state);
+  assert.equal(res.ok, true);
+  assert.equal(res.cost, 5);
+  assert.equal(state.coins, 15);
+  assert.equal(state.draft.offer.length, 3);
+  assert.ok(state.draft.offer.every((id) => !first.includes(id)), 'reroll repeated a replaced card');
+  // Broke: reroll with 0 coins is refused and the offer stays.
+  state.coins = 0;
+  const beforeDenied = state.draft.offer.slice();
+  const denied = rerollDraft(state);
+  assert.equal(denied.ok, false);
+  assert.deepEqual(state.draft.offer, beforeDenied);
+});
+
+// ---------- Stage 3: victory ----------
+test('victory: Night 7 clear and Night 10 Moon kill win; nothing else does', () => {
+  assert.equal(isVictoryClear(7, 'clear'), true);
+  assert.equal(isVictoryClear(10, 'clear'), true);
+  assert.equal(isVictoryClear(5, 'clear'), false);
+  assert.equal(isVictoryClear(6, 'clear'), false);
+  assert.equal(isVictoryClear(11, 'clear'), false);
+  assert.equal(isVictoryClear(15, 'clear'), false);
+  assert.equal(isVictoryClear(7, 'missed'), false);
+  assert.equal(isVictoryClear(10, 'bossfail'), false);
+});
+
+test('victory: grades — S needs 40k + 3 houses + 4 feats, A needs 20k + 2 houses', () => {
+  assert.equal(gradeFor({ score: 52300, houses: 4, feats: 5 }), 'S');
+  assert.equal(gradeFor({ score: 40000, houses: 3, feats: 4 }), 'S');
+  assert.equal(gradeFor({ score: 40000, houses: 3, feats: 3 }), 'A');
+  assert.equal(gradeFor({ score: 39999, houses: 5, feats: 12 }), 'A');
+  assert.equal(gradeFor({ score: 25000, houses: 2, feats: 0 }), 'A');
+  assert.equal(gradeFor({ score: 25000, houses: 1, feats: 12 }), 'B');
+  assert.equal(gradeFor({ score: 10000, houses: 5, feats: 12 }), 'B');
+});
+
+test('victory: scoreGains turns cumulative snapshots into per-wave gains', () => {
+  const state = {
+    waveScores: [
+      { wave: 1, score: 4200 },
+      { wave: 2, score: 9800 },
+      { wave: 3, score: 16400 },
+    ],
+  };
+  assert.deepEqual(scoreGains(state), [
+    { wave: 1, gain: 4200 },
+    { wave: 2, gain: 5600 },
+    { wave: 3, gain: 6600 },
+  ]);
+  assert.deepEqual(scoreGains({ waveScores: [] }), []);
+});
+
+test('victory: buildVictory — S grade, 8 stat cells, gains, feats, runs', () => {
+  const state = {
+    score: 52300,
+    wave: 7,
+    houses: 4,
+    bestChain: 18,
+    stats: { sootDefused: 6 },
+    feats: { unlocked: { 'first-bloom': true, untouched: true, rainbow: true, 'grand-finale': true, 'one-shot': true }, goldLit: 4 },
+    coins: 23,
+    difficulty: 'festival',
+    waveScores: [
+      { wave: 1, score: 4200 },
+      { wave: 2, score: 9800 },
+      { wave: 3, score: 16400 },
+      { wave: 4, score: 24100 },
+      { wave: 5, score: 33200 },
+      { wave: 6, score: 41800 },
+      { wave: 7, score: 52300 },
+    ],
+    runs: [{ score: 31250, wave: 9, date: '1 Des', difficulty: 'FESTIVAL' }],
+    purse: { coins: 41, runs: 2 },
+  };
+  const v = buildVictory(state, 'night7', true);
+  assert.equal(v.grade, 'S');
+  assert.equal(v.newBest, true);
+  assert.equal(v.stats.length, 8);
+  assert.equal(v.stats[0].label, 'FINAL SCORE');
+  assert.equal(v.stats[0].value, '52300');
+  assert.equal(v.stats[5].value, '23'); // coins
+  assert.equal(v.stats[6].value, '5/12'); // feats
+  assert.equal(v.gains.length, 7);
+  assert.equal(v.gains[6].gain, 10500);
+  assert.equal(v.featsCount, 5);
+  assert.equal(v.runs.length, 1);
+});
+
+test('victory: recordWin unlocks TYPHOON on a typhoon win and banks exactly once', () => {
+  const state = {
+    feats: createFeatState(),
+    coins: 7,
+    score: 100,
+    wave: 7,
+    difficulty: 'typhoon',
+    demoShot: false,
+    runBanked: false,
+  };
+  const newly = recordWin(state);
+  assert.equal(newly.length, 1);
+  assert.equal(newly[0].id, 'typhoon');
+  assert.equal(state.runBanked, true);
+  // A second call unlocks nothing new and does not bank again.
+  assert.deepEqual(recordWin(state), []);
+  assert.equal(state.runBanked, true);
+});
+
+// ---------- Stage 3: recipe effects (at least 5, all real) ----------
+test('recipes: applyRecipe writes real numeric mods — crossette, moon-pick, soot-ward, chain-mail', () => {
+  const state = { recipes: [], recipeMods: {} };
+  applyRecipe(state, 'crossette');
+  assert.equal(state.recipeMods.blastMult, 1.5);
+  applyRecipe(state, 'moon-pick');
+  assert.equal(state.recipeMods.crackAt, 6);
+  applyRecipe(state, 'soot-ward');
+  assert.equal(state.recipeMods.sootMult, 0.75);
+  applyRecipe(state, 'chain-mail');
+  assert.equal(state.recipeMods.sootCut, 1);
+  assert.equal(state.recipeMods.sootPenalty, 100);
+  assert.equal(hasRecipe(state, 'crossette'), true);
+  assert.equal(hasRecipe(state, 'grand-ambition'), false);
+});
+
+test('recipes: paper-lanterns cuts the quota need by 3 every wave', () => {
+  const base = { waveSpec: { quota: 0.5 }, waveLanternTotal: 20, recipes: [] };
+  assert.equal(quotaNeeded(base), 10);
+  const withRecipe = { ...base, recipes: ['paper-lanterns'] };
+  assert.equal(quotaNeeded(withRecipe), 7);
+  // Never below 1, even on a tiny wave.
+  const tiny = { waveSpec: { quota: 0.4 }, waveLanternTotal: 4, recipes: ['paper-lanterns'] };
+  assert.equal(quotaNeeded(tiny), 1);
 });

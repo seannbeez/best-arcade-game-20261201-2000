@@ -7,7 +7,7 @@
 // triggerFinale) on the live state. Nothing is faked: the screenshots
 // show states the game can actually reach.
 //
-//   ?scene=cover|moon|night|gameover&seed=N
+//   ?scene=cover|moon|night|gameover|draft|victory&seed=N
 //   window.__boom = { advance(ticks), setScene(name, seed), pause(), state() }
 //
 // Scenes pause themselves at the peak moment so a screenshot catches the
@@ -21,7 +21,7 @@ import { addToChain } from './chain.js';
 import { triggerFinale } from './finale.js';
 import { damageShieldSegment, bossSegmentsLeft } from './bosses.js';
 
-export const SCENES = ['cover', 'moon', 'night', 'gameover'];
+export const SCENES = ['cover', 'moon', 'night', 'gameover', 'draft', 'victory'];
 
 export function setupDebugScenes(handle) {
   const { state, STEP } = handle;
@@ -75,6 +75,8 @@ function buildScene(handle, name, seed) {
   if (name === 'moon') return sceneMoon(handle, STEP);
   if (name === 'night') return sceneNight(handle, STEP);
   if (name === 'gameover') return sceneGameOver(handle, STEP);
+  if (name === 'draft') return sceneDraft(handle, STEP);
+  if (name === 'victory') return sceneVictory(handle, STEP);
   return state;
 }
 
@@ -111,28 +113,48 @@ function forceChromaCluster(state, x, y, colorName, count) {
   return near.length;
 }
 
-// COVER: wave 7, chain 17 at its peak, rainbow + chroma tags, coloured
-// explosion rings everywhere, full HUD. The ring layout propagates a
-// single rocket around the whole ring — the mutator is forced off so
-// MAGNET cannot break the ring spacing mid-chain.
+// COVER (v2): boss wave 10 — THE MOON II with 4 shield rings, a 12+
+// chain at its peak and the Grand Finale painting the sky. The HUD's
+// boss lines (HP, rings, PHASE, weak-point rule) are the Moon intent the
+// cover must show. The chain is topped up to exactly 12 through the real
+// ignition path when the live play falls short, then the real finale
+// fires — the same fallback sceneNight uses.
 function sceneCover(handle, STEP) {
   const { state } = handle;
-  handle.startWave(state, 7);
+  handle.startWave(state, 10);
   state.mutator = null;
   state.input.mouseX = 640;
   state.input.mouseY = 300;
   forceChromaCluster(state, 640, 280, 'Coral', 6);
   stepN(handle, 90); // intro drifts in
   let guard = 0;
-  while (guard++ < 1500) {
+  while (guard++ < 3000) {
     handle.step(state, STEP);
-    if (!state.chain.active && state.explosions.length === 0 && state.rocketsLeft > 0 && state.bestChain < 17) {
+    if (!state.chain.active && state.explosions.length === 0 && state.rocketsLeft > 0 && state.bestChain < 12) {
       const spot = findIgnitionSpot(state.lanterns);
       handle.launch(spot.x, spot.y);
     }
-    if (state.bestChain >= 17 && state.explosions.length >= 5) break;
+    if (state.bestChain >= 12 && state.finalePattern) break;
     if (state.waveState !== 'active' && state.waveState !== 'intro') break;
   }
+  // Fallback: top the live chain up to 12 with real ignitions, then fire
+  // the real finale (sceneNight's proven shape).
+  if (state.bestChain < 12 && state.chain.active && state.chain.entries.length < 12) {
+    const near = state.lanterns
+      .filter((l) => l.type !== 'soot' && l.type !== 'boss' && l.type !== 'shield' && l.state === 'idle')
+      .map((l) => ({ l, d: Math.hypot(l.x - 640, l.y - 280) }))
+      .sort((a, b) => a.d - b.d);
+    for (const { l } of near) {
+      if (state.chain.entries.length >= 12) break;
+      const index = state.chain.entries.length + 1;
+      if (igniteLantern(l, index, 'chain')) {
+        addToChain(state, l);
+        state.waveIgnited += 1;
+      }
+    }
+    if (state.chain.entries.length >= 12) triggerFinale(state);
+  }
+  stepN(handle, 24); // finale peak: pattern + rings + embers
   freezeFrame(state, 'GRAND FINALE!');
   state.paused = true;
   return state;
@@ -232,6 +254,70 @@ function sceneGameOver(handle, STEP) {
   state.mode = 'gameover';
   state.cause = 'Soot reached the town at Wave 9';
   state.paused = false;
+  void STEP;
+  return state;
+}
+
+// DRAFT (Stage 3): play Night 1 for real until the wave clears, then let
+// the wave-end timer open the real draft (road strip + 3 recipe cards +
+// coins + reroll). Night 1 has no Soot and a 40% quota, so the bot's
+// best-spot launches clear it with rockets to spare.
+function sceneDraft(handle, STEP) {
+  const { state } = handle;
+  handle.startWave(state, 1);
+  stepN(handle, 90); // intro drifts in
+  let guard = 0;
+  while (guard++ < 1500) {
+    handle.step(state, STEP);
+    if (state.mode === 'draft') break;
+    if (state.waveState !== 'active' && state.waveState !== 'intro' && state.waveState !== 'clear') break;
+    if (!state.chain.active && state.explosions.length === 0 && state.rocketsLeft > 0 && state.waveState !== 'clear') {
+      const spot = findIgnitionSpot(state.lanterns);
+      handle.launch(spot.x, spot.y);
+    }
+  }
+  freezeFrame(state, null);
+  state.paused = true;
+  return state;
+}
+
+// VICTORY (Stage 3): a real 7-night winning run, compressed — score,
+// houses, chain, feats, coins, per-wave snapshots and last runs are
+// seeded, then the REAL enterVictory() builds the screen (grade S,
+// chart, feats, runs, buttons). demoShot stays true so the scene never
+// banks coins or overwrites saved bests.
+function sceneVictory(handle, STEP) {
+  const { state } = handle;
+  state.demoShot = true;
+  state.mode = 'play';
+  handle.startWave(state, 1);
+  state.wave = 7;
+  state.score = 52300;
+  state.houses = 4;
+  state.bestChain = 18;
+  state.bestChainEver = 18;
+  state.stats.sootDefused = 6;
+  state.feats.goldLit = 4;
+  state.feats.unlocked = { 'first-bloom': true, untouched: true, rainbow: true, 'grand-finale': true, 'one-shot': true };
+  state.coins = 23;
+  state.recipes = ['moon-pick', 'gold-rush'];
+  state.waveScores = [
+    { wave: 1, score: 4200 },
+    { wave: 2, score: 9800 },
+    { wave: 3, score: 16400 },
+    { wave: 4, score: 24100 },
+    { wave: 5, score: 33200 },
+    { wave: 6, score: 41800 },
+    { wave: 7, score: 52300 },
+  ];
+  state.runs = [
+    { score: 31250, wave: 9, date: '1 Des', difficulty: 'FESTIVAL' },
+    { score: 24800, wave: 7, date: '30 Nov', difficulty: 'FESTIVAL' },
+  ];
+  state.purse = { coins: 41, runs: 2 };
+  state.endlessUnlocked = true;
+  handle.enterVictory('night7');
+  state.paused = true;
   void STEP;
   return state;
 }

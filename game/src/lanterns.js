@@ -36,11 +36,14 @@ export function makeLantern(type, colorName, x, y, pattern, phase) {
 
 // Light a lantern. `chainIndex` is its position in the chain (1, 2, 3...);
 // `litBy` is 'rocket' (direct rocket blast, depth 0) or 'chain'.
+// `fuseSeconds` overrides the default fuse — Stage 3 shells pass their
+// own fuse here (CROSSETTE 0.10, LANCE 0.16); chain-propagated
+// ignitions omit it and keep FUSE_SECONDS.
 // Returns false when the lantern cannot be lit (already fused/dead).
-export function igniteLantern(lantern, chainIndex, litBy) {
+export function igniteLantern(lantern, chainIndex, litBy, fuseSeconds) {
   if (lantern.state !== 'idle') return false;
   lantern.state = 'fused';
-  lantern.fuse = FUSE_SECONDS;
+  lantern.fuse = typeof fuseSeconds === 'number' ? fuseSeconds : FUSE_SECONDS;
   lantern.chainIndex = chainIndex;
   lantern.litBy = litBy;
   return true;

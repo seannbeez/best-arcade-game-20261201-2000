@@ -52,8 +52,11 @@ export function explosionAlpha(e) {
 }
 
 // Does this explosion light this lantern right now? (current radius rule)
+// Stage 3 LANCE pierce: a piercing blast passes straight through Soot —
+// it never lights a Soot lantern, so it cannot break a chain.
 export function explosionIgnites(e, lantern) {
   if (lantern.state !== 'idle') return false;
+  if (e.pierce && lantern.type === 'soot') return false;
   const d = Math.hypot(lantern.x - e.x, lantern.y - e.y);
   return d < lantern.radius + e.r;
 }
