@@ -176,16 +176,18 @@ export function spawnSootRain(state) {
 
 // A blast touched a shield segment. `chainLength` is the live chain
 // length at that moment. Returns an event object for main.js, or null
-// when the segment only sparked (chain too short).
+// when the segment only sparked (chain too short). Stage 2 recipe
+// 'moon-pick' lowers the crack threshold from 8 to 6.
 export function damageShieldSegment(state, lantern, chainLength) {
   const boss = state.boss;
   if (!boss || boss.dead) return null;
-  if (chainLength < MOON.CRACK_CHAIN) {
+  const crackAt = (state.recipeMods && state.recipeMods.crackAt) || MOON.CRACK_CHAIN;
+  if (chainLength < crackAt) {
     // Below the crack threshold: spark + a clear, throttled hint.
     spawnBurst(state, lantern.x, lantern.y, '#c9cede', 4, 90);
     if (state.time - boss.crackHintAt > 2) {
       boss.crackHintAt = state.time;
-      pushPopup(state, lantern.x, lantern.y - 26, 'CHAIN 8+ TO CRACK', '#ffd76a', true);
+      pushPopup(state, lantern.x, lantern.y - 26, 'CHAIN ' + crackAt + '+ TO CRACK', '#ffd76a', true);
     }
     return { cracked: false, hint: true };
   }

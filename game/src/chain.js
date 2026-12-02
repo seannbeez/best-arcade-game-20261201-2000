@@ -104,10 +104,12 @@ export function settleChain(state) {
 // dropping the last SOOT_CHAIN_CUT entries from the points tally is NOT
 // done — instead the length for the bonus shrinks). Implemented by
 // trimming entries: the settlement bonus uses the trimmed length.
+// Stage 2 recipe 'chain-mail': the cut is only -1.
 export function applySootBreak(state) {
   const chain = state.chain;
   if (!chain.active) return 0;
-  const cut = Math.min(SOOT_CHAIN_CUT, chain.entries.length);
+  const cutSize = (state.recipeMods && state.recipeMods.sootCut) || SOOT_CHAIN_CUT;
+  const cut = Math.min(cutSize, chain.entries.length);
   chain.entries.splice(chain.entries.length - cut, cut);
   return cut;
 }

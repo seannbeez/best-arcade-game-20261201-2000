@@ -3,7 +3,7 @@
 // CONTRACT FOR BUILDER 2 — read this before touching the game.
 // ------------------------------------------------------------
 // `state` shape (created by createState, reset by resetGame):
-//   mode: 'title' | 'play' | 'gameover'; paused, muted (bool)
+//   mode: 'title' | 'play' | 'draft' | 'gameover'; paused, muted (bool)
 //   time: seconds since load (real, always advances); tick: fixed steps
 //   seed, rng: makeRng(seed) — the ONLY randomness in the sim
 //   score, bestScore, bestChain (this run), bestChainEver (all runs),
@@ -15,6 +15,11 @@
 //     scoreMult (0.75/1/1.5, applied at every banking point in main.js
 //     + the Moon kill reward in bosses.js), nextWaveSpec (INCOMING
 //     panel), nightName, nightsToFinale
+//   Stage 2 (v2) additions: coins (run counter, reroll currency),
+//     recipes [picked ids] + recipeMods (blastMult/crackAt/sootMult/
+//     sootCut/sootPenalty), feats {unlocked, goldLit} (feats.js),
+//     draft (the open draft offer or null), purse + runs (persisted,
+//     feats.js), sootLandedThisWave, housesLostRun, secondWindWave
 //   rocketsLeft, rocketsFiredThisWave
 //   launcher: {x, y, cooldown, rocket: null | {x,y,tx,ty,angle,speed}}
 //   lanterns: [lantern records — see lanterns.js header]
@@ -65,14 +70,14 @@
 // setScene(name, seed), pause(), state()}.
 // ============================================================
 
-import { W, H, GROUND_Y, START_HOUSES, MAX_HOUSES, EXTRA_HOUSE_SCORES, ROCKET_BLAST, FUSE_SECONDS, DIFFICULTY_IDS, difficultyFor } from './config.js';
+import { W, H, GROUND_Y, START_HOUSES, MAX_HOUSES, EXTRA_HOUSE_SCORES, ROCKET_BLAST, FUSE_SECONDS, DIFFICULTY_IDS, difficultyFor, WIN_CONDITION, isBossWave } from './config.js';
 import { makeRng, hashSeed } from './rng.js';
 import { createInput, moveLeft, moveRight, hangHeld, drainClicks, drainKeyPresses } from './input.js';
 import { createLauncher, updateLauncher, tryLaunch, updateRocket, detonateEarly } from './launcher.js';
 import { makeLantern, igniteLantern, updateLanterns } from './lanterns.js';
 import { newChain, startChain, addToChain, chainHasLiveParts, settleChain, applySootBreak, canFinale } from './chain.js';
 import { makeExplosion, updateExplosions, explosionIgnites } from './explosions.js';
-import { SOOT_DEFUSE_POINTS, SOOT_CHAIN_PENALTY, waveClearBonus, extraHousesEarned } from './scoring.js';
+import { SOOT_DEFUSE_POINTS, SOOT_CHAIN_PENALTY, waveClearBonus, extraHousesEarned, coinsForChain, COIN_WAVE_CLEAR, GOLD_COIN, BIG_COIN } from './scoring.js';
 import { updateLanternMotion, findIgnitionSpot } from './patterns.js';
 import { startWave, updateWave } from './waves.js';
 import { createHang, timeScale, updateHang, resetHangRefund } from './hangtime.js';
@@ -85,6 +90,9 @@ import { triggerFinale, paintFinaleSky } from './finale.js';
 import { createAudio } from './audio.js';
 import { spawnBurst, updateParticles } from './particles.js';
 import { setupDebugScenes } from './debugScenes.js';
+import { hasRecipe } from './recipes.js';
+import { createDraft, rerollDraft, pickDraftCard, draftAtPoint } from './draft.js';
+import { createFeatState, updateFeats, bankRun, loadPurse, loadRuns, runSummary, recordWin } from './feats.js';
 
 const STEP = 1 / 60;
 
@@ -188,6 +196,24 @@ export function createState(seed, canvas, input) {
     finaleSlow: 0,       // seconds of 0.25x slow-mo left (Grand Finale)
     finalePattern: null, // {shape, points, t, life} — painted sky figure
     audioWave: 0,        // last wave the pad/bpm were tuned to
+    // Stage 2 (v2) additions: draft + coins + feats + road.
+    // coins: the run's spendable counter (rerolls); banked to the
+    // workshop purse at game over / victory (feats.js bankRun).
+    // recipes: picked recipe ids (last the run); recipeMods: numeric
+    // tweaks applyRecipe() wrote (blastMult, crackAt, sootMult, ...).
+    // feats: per-run feat state (feats.js); draft: the open draft or
+    // null; purse/runs: persisted records for the game-over screen.
+    coins: 0,
+    recipes: [],
+    recipeMods: {},
+    feats: createFeatState(),
+    draft: null,
+    purse: loadPurse(),
+    runs: loadRuns(),
+    runBanked: false,
+    sootLandedThisWave: 0,
+    housesLostRun: 0,
+    secondWindWave: 0, // wave the once-per-wave Second Wind was used on
   };
 }
 
@@ -274,11 +300,21 @@ function updatePopups(state, dt) {
 
 function loseHouse(state, cause) {
   state.houses -= 1;
+  state.housesLostRun = (state.housesLostRun || 0) + 1;
   state.flash = 1;
   if (state.houses <= 0) {
     state.houses = 0;
     gameOver(state, cause);
   }
+}
+
+// Newly unlocked feats get a gold popup each (feats.js returns them).
+function announceFeats(state, newly) {
+  if (!newly || !newly.length) return;
+  for (const feat of newly) {
+    addPopup(state, 640, 240, 'FEAT! ' + feat.icon + ' ' + feat.name.toUpperCase(), '#ffd76a', true);
+  }
+  sfx.blip(880, 0.3, 'triangle', 0.15);
 }
 
 function checkExtraHouse(state) {
@@ -298,6 +334,10 @@ function gameOver(state, cause) {
   state.mode = 'gameover';
   state.cause = cause;
   saveBest(state);
+  // Stage 2: bank unspent coins into the workshop purse and record the
+  // run in the last-3 list (feats.js; skipped for demo shots, guarded
+  // against double-banking by state.runBanked).
+  bankRun(state);
   sfx.bad();
 }
 
@@ -323,6 +363,8 @@ function igniteFromExplosion(state, e) {
       const chainLen = state.chain.active ? state.chain.entries.length : 0;
       const ev = damageShieldSegment(state, l, chainLen);
       if (ev && ev.cracked) sfx.crack();
+      // Stage 2 feat 'moonbreaker': a whole ring shattered.
+      if (ev && ev.ringBroken) announceFeats(state, updateFeats(state, { type: 'ring-broken' }));
       continue;
     }
     if (l.type === 'boss') {
@@ -354,12 +396,14 @@ function igniteFromExplosion(state, e) {
         checkExtraHouse(state);
       } else {
         // (b) Chain-lit soot: POP. Breaks the chain: -3, -200, no spread.
+        // Stage 2 recipe 'chain-mail': cut -1 and penalty -100.
+        const penalty = (state.recipeMods && state.recipeMods.sootPenalty) || SOOT_CHAIN_PENALTY;
         l.state = 'dead';
-        state.score = Math.max(0, state.score - SOOT_CHAIN_PENALTY);
+        state.score = Math.max(0, state.score - penalty);
         state.stats.sootPopped += 1;
         const cut = applySootBreak(state);
         void cut;
-        addPopup(state, l.x, l.y - 10, 'SOOT! -200', '#ff3b3b', true);
+        addPopup(state, l.x, l.y - 10, 'SOOT! -' + penalty, '#ff3b3b', true);
         spawnBurst(state, l.x, l.y, '#ff3b3b', 16, 180);
         state.hitStop = 0.04; // 40 ms hit-stop
         sfx.bad();
@@ -387,13 +431,32 @@ function igniteFromExplosion(state, e) {
       const degree = { Coral: 0, Amber: 1, Jade: 2, Azure: 3, Violet: 4 }[l.color] || 0;
       sfx.pop(degree, state.chain.entries.length);
       checkExtraHouse(state);
+      // Stage 2 coins + recipes, all from this ignition:
+      // - Gold drops a coin (2 with 'gold-rush'); Big drops one with
+      //   'big-bloom'. Gold also feeds the 'gold-rush' feat (3 per run).
+      // - 'tenth-volley': every 10th kill in a chain fires a free rocket.
+      if (l.type === 'gold') {
+        const coins = hasRecipe(state, 'gold-rush') ? GOLD_COIN * 2 : GOLD_COIN;
+        state.coins = (state.coins || 0) + coins;
+        addPopup(state, l.x, l.y - 44, '+' + coins + ' COIN', '#ffd76a', false);
+        announceFeats(state, updateFeats(state, { type: 'gold-lit' }));
+      } else if (l.type === 'big' && hasRecipe(state, 'big-bloom')) {
+        state.coins = (state.coins || 0) + BIG_COIN;
+        addPopup(state, l.x, l.y - 44, '+' + BIG_COIN + ' COIN', '#ffd76a', false);
+      }
+      if (hasRecipe(state, 'tenth-volley') && state.chain.entries.length > 0 && state.chain.entries.length % 10 === 0) {
+        state.rocketsLeft += 1;
+        addPopup(state, l.x, l.y - 66, 'TENTH VOLLEY +1 ROCKET', '#2de2a6', true);
+      }
     }
   }
 }
 
 // A fused lantern's fuse ran out: it detonates with its own blast radius.
+// Stage 2 recipe 'crossette': lantern blasts split wide (+50% radius).
 function onLanternDetonate(state, lantern) {
-  detonateAt(state, lantern.x, lantern.y, lantern.blast, 'lantern', lantern.chainIndex);
+  const blastMult = (state.recipeMods && state.recipeMods.blastMult) || 1;
+  detonateAt(state, lantern.x, lantern.y, lantern.blast * blastMult, 'lantern', lantern.chainIndex);
   spawnBurst(state, lantern.x, lantern.y, lantern.hex || '#ffffff', 18, 240);
 }
 
@@ -417,11 +480,22 @@ function onWaveEnd(state, result) {
   }
   if (result === 'clear') {
     const oneShot = state.rocketsFiredThisWave === 1;
-    const bonus = scaledScore(state, waveClearBonus(state.rocketsLeft, state.wave, oneShot));
+    // Stage 2 recipe 'grand-ambition': the wave-clear bonus doubles.
+    let bonus = scaledScore(state, waveClearBonus(state.rocketsLeft, state.wave, oneShot));
+    if (hasRecipe(state, 'grand-ambition')) bonus *= 2;
     state.score += bonus;
+    // Stage 2 coins: +5 per wave clear.
+    state.coins = (state.coins || 0) + COIN_WAVE_CLEAR;
+    // Stage 2 feats: night-owl (Night 5), one-shot, untouched.
+    announceFeats(state, updateFeats(state, {
+      type: 'wave-clear',
+      wave: state.wave,
+      oneShot,
+      sootLanded: state.sootLandedThisWave || 0,
+    }));
     state.banner = {
       text: oneShot ? 'ONE SHOT!' : 'WAVE CLEAR',
-      sub: '+' + bonus + (oneShot ? '  ·  CLEARED WITH ONE ROCKET (x3)' : ''),
+      sub: '+' + bonus + (oneShot ? '  ·  CLEARED WITH ONE ROCKET (x3)' : '') + '  ·  +' + COIN_WAVE_CLEAR + ' COINS',
       t: 1.4,
     };
     checkExtraHouse(state);
@@ -432,6 +506,18 @@ function onWaveEnd(state, result) {
     state.banner = { text: 'THE SKY WENT DARK', sub: 'QUOTA MISSED — A HOUSE GOES DARK', t: 1.4 };
     sfx.houseLost();
   }
+}
+
+// Stage 2 draft gate: only after a cleared non-boss wave, waves 1–6.
+// Wave 7 (Grand Finale) hands over to Builder 3's victory flow.
+function shouldDraft(state) {
+  return state.wave >= 1 && state.wave < WIN_CONDITION.finalWave && !isBossWave(state.wave);
+}
+
+function enterDraft(state) {
+  state.draft = createDraft(state);
+  state.mode = 'draft';
+  state.banner = null;
 }
 
 // ---------- per-step update ----------
@@ -447,6 +533,14 @@ function step(state, dtReal) {
   }
   if (state.mode === 'gameover') {
     handleGameOverInput(state);
+    state.time += dtReal;
+    updatePopups(state, dtReal);
+    return;
+  }
+  // Stage 2: the between-wave draft freezes the sim — no lanterns move,
+  // no timers run — until a card is picked (or rerolled).
+  if (state.mode === 'draft') {
+    handleDraftInput(state);
     state.time += dtReal;
     updatePopups(state, dtReal);
     return;
@@ -486,7 +580,9 @@ function step(state, dtReal) {
   if (waveEvent) onWaveEnd(state, waveEvent);
 
   // Clear / missed / bossfail banner: 1.4 s, then the next wave drifts in
-  // (or the same boss wave restarts on a retry).
+  // (or the same boss wave restarts on a retry). A cleared non-boss wave
+  // opens the Stage 2 draft instead (never after a boss wave, never
+  // after a missed wave, never after Night 7 — Builder 3 owns that).
   if ((state.waveState === 'clear' || state.waveState === 'missed' || state.waveState === 'bossfail') && state.mode === 'play') {
     state.waveTimer -= dt;
     if (state.banner) state.banner.t -= dtReal;
@@ -495,6 +591,8 @@ function step(state, dtReal) {
         gameOver(state, state.cause || 'The town has no houses left.');
       } else if (state.waveState === 'bossfail' && state.bossOutcome === 'retry') {
         startWave(state, state.wave);
+      } else if (state.waveState === 'clear' && shouldDraft(state)) {
+        enterDraft(state);
       } else {
         startWave(state, state.wave + 1);
       }
@@ -518,10 +616,13 @@ function step(state, dtReal) {
     if (l.state === 'dead') continue;
     if (l.enter > 0) l.enter = Math.max(0, l.enter - dt * 1.4);
     if (l.type === 'soot') {
-      l.y += sootSpeed(state.wave, state.difficulty) * dt;
+      // Stage 2 recipe 'soot-ward': Soot falls 25% slower.
+      const sootMult = (state.recipeMods && state.recipeMods.sootMult) || 1;
+      l.y += sootSpeed(state.wave, state.difficulty) * sootMult * dt;
       if (l.y > GROUND_Y) {
         // (c) Soot reached the ground: -1 house, red flash, gone.
         l.state = 'dead';
+        state.sootLandedThisWave = (state.sootLandedThisWave || 0) + 1;
         addPopup(state, l.x, GROUND_Y - 30, 'SOOT REACHED THE TOWN!', '#ff3b3b', true);
         loseHouse(state, 'Soot reached the town at Wave ' + state.wave);
       }
@@ -547,17 +648,33 @@ function step(state, dtReal) {
   // sky once (finale.js owns the rule via canFinale()).
   if (canFinale(state)) {
     const fin = triggerFinale(state);
-    if (fin) sfx.finale(fin.chainLen);
+    if (fin) {
+      sfx.finale(fin.chainLen);
+      // Stage 2 feat 'grand-finale'.
+      announceFeats(state, updateFeats(state, { type: 'finale' }));
+    }
   }
 
   // Chain settlement: active chain with no live fuse / chain explosion.
   if (state.chain.active && !chainHasLiveParts(state)) {
     const summary = settleChain(state);
     if (summary) {
-      state.score += scaledScore(state, summary.add);
+      // Stage 2 recipe 'frugal-flame': settlement bonus +50%.
+      let add = summary.add;
+      if (hasRecipe(state, 'frugal-flame')) add = Math.round(add * 1.5);
+      state.score += scaledScore(state, add);
       state.stats.chainsSettled += 1;
+      // Stage 2 coins: +1 per 5 chain length. Stage 2 feats: first-bloom,
+      // chain-20, rainbow, frugal (4+ rockets left at settlement).
+      state.coins = (state.coins || 0) + coinsForChain(summary.length);
+      announceFeats(state, updateFeats(state, {
+        type: 'chain-settled',
+        length: summary.length,
+        rainbow: summary.rainbow,
+        rocketsLeft: state.rocketsLeft,
+      }));
       if (summary.length >= 5) {
-        addPopup(state, 640, 200, 'CHAIN ' + summary.length + '  +' + summary.add + (summary.rainbow ? '  RAINBOW x1.5' : ''), '#ffd76a', true);
+        addPopup(state, 640, 200, 'CHAIN ' + summary.length + '  +' + add + (summary.rainbow ? '  RAINBOW x1.5' : ''), '#ffd76a', true);
         // Biggest-chain replay memory for the game-over screen.
         if (summary.length > state.bestChainReplay.length) {
           state.bestChainReplay = summary.entryColors.map((name) => {
@@ -566,7 +683,7 @@ function step(state, dtReal) {
           });
         }
       } else {
-        addPopup(state, 640, 200, '+' + summary.add, '#ffffff', false);
+        addPopup(state, 640, 200, '+' + add, '#ffffff', false);
       }
       checkExtraHouse(state);
     }
@@ -603,6 +720,13 @@ function launchRocket(state, tx, ty) {
     state.rocketsLeft -= 1;
     state.rocketsFiredThisWave += 1;
     state.stats.shotsFired += 1;
+    // Stage 2 recipe 'second-wind': once per wave, running dry grants
+    // +1 last rocket instead of ending the wave on an empty quiver.
+    if (state.rocketsLeft <= 0 && hasRecipe(state, 'second-wind') && state.secondWindWave !== state.wave) {
+      state.secondWindWave = state.wave;
+      state.rocketsLeft = 1;
+      addPopup(state, 640, 200, 'SECOND WIND +1 ROCKET', '#2de2a6', true);
+    }
     sfx.unlock();
     sfx.launch();
   }
@@ -655,6 +779,33 @@ function handleGameOverInput(state) {
     if (code === 'KeyR') resetGame(state);
   }
   drainClicks(state.input);
+}
+
+// Stage 2 draft input: keys 1/2/3 (or a card click) pick a recipe and
+// start the next wave; R (or the REROLL button) redraws the offer.
+function handleDraftInput(state) {
+  for (const code of drainKeyPresses(state.input)) {
+    if (code === 'Digit1' || code === 'Numpad1') pickDraft(state, 0);
+    else if (code === 'Digit2' || code === 'Numpad2') pickDraft(state, 1);
+    else if (code === 'Digit3' || code === 'Numpad3') pickDraft(state, 2);
+    else if (code === 'KeyR') rerollDraft(state);
+  }
+  for (const click of drainClicks(state.input)) {
+    const hit = draftAtPoint(state, click.x, click.y);
+    if (!hit) continue;
+    if (hit.kind === 'card') pickDraft(state, hit.index);
+    else if (hit.kind === 'reroll') rerollDraft(state);
+  }
+}
+
+// Pick a draft card, then start the next wave. The recipe lasts the rest
+// of the run; picking an owned recipe banks +5 coins instead (draft.js).
+function pickDraft(state, index) {
+  const id = pickDraftCard(state, index);
+  if (!id) return;
+  state.draft = null;
+  state.mode = 'play';
+  startWave(state, state.wave + 1);
 }
 
 function handleTitleInput(state) {
@@ -745,6 +896,10 @@ function boot() {
     startWave,
     resetGame: () => resetGame(state),
     gameOver: (cause) => gameOver(state, cause),
+    // Stage 2 hooks for Builder 3 (victory.js): runSummary() for the
+    // victory screen, recordWin() to unlock the TYPHOON feat + bank.
+    runSummary: () => runSummary(state),
+    recordWin: () => recordWin(state),
   };
   window.__BOOM_BLOOM__ = debugHandle;
   setupDebugScenes(debugHandle);

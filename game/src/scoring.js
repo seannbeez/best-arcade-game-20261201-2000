@@ -68,6 +68,21 @@ export const SOOT_DEFUSE_POINTS = 100;   // soot lit directly by the rocket
 export const SOOT_CHAIN_PENALTY = 200;   // soot popped inside a chain
 export const SOOT_CHAIN_CUT = 3;         // chain counter -3 (min 0)
 
+// Coins (Stage 2, item 1 — pure helpers; the difficulty multiplier in
+// main.js never touches coins, only score points).
+export const COIN_WAVE_CLEAR = 5;        // coins banked on a wave clear
+export const GOLD_COIN = 1;              // coins dropped by a Gold ignition
+export const BIG_COIN = 1;               // coins dropped by a Big ignition
+// Coins from a settled chain: +1 per 5 chain length.
+export function coinsForChain(chainLength) {
+  return Math.floor(Math.max(0, chainLength) / 5);
+}
+// Reroll price inside one draft: 5, then 10, then 15, ... — the price
+// climbs per reroll, so rerolling the same draft gets expensive fast.
+export function rerollCost(rerollsUsed) {
+  return 5 * (Math.max(0, rerollsUsed) + 1);
+}
+
 // Extra-house thresholds (config.EXTRA_HOUSE_SCORES). Returns how many
 // extra houses the score has earned so far (0..3).
 export function extraHousesEarned(score, thresholds) {

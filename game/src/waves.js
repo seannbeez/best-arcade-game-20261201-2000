@@ -15,8 +15,19 @@ import { LAYOUTS, assignTypes, ensureSolvable } from './patterns.js';
 import { makeLantern } from './lanterns.js';
 import { spawnBoss } from './bosses.js';
 import { newChain } from './chain.js';
+import { hasRecipe } from './recipes.js';
+import { checkWaveStartFeats } from './feats.js';
 
 export const INTRO_SECONDS = 1.4;
+
+// Quota lanterns needed to clear the wave. Stage 2 recipe
+// 'paper-lanterns': the first 3 lanterns of each wave are free from the
+// quota, so the need drops by 3 (never below 1).
+export function quotaNeeded(state) {
+  if (!state.waveSpec) return 1;
+  const need = Math.ceil(state.waveLanternTotal * state.waveSpec.quota);
+  return Math.max(1, need - (hasRecipe(state, 'paper-lanterns') ? 3 : 0));
+}
 
 export function startWave(state, waveNum) {
   const difficulty = state.difficulty || 'festival';
@@ -73,13 +84,21 @@ export function startWave(state, waveNum) {
     state.bossWaveNum = waveNum;
   }
   if (isBossWave(waveNum)) spawnBoss(state);
-  state.rocketsLeft = spec.rockets;
+  // Stage 2 recipe 'steady-hand': +1 rocket every wave.
+  state.rocketsLeft = spec.rockets + (hasRecipe(state, 'steady-hand') ? 1 : 0);
   state.rocketsFiredThisWave = 0;
   state.waveLanternTotal = spec.lanterns;
   state.waveIgnited = 0;
+  state.sootLandedThisWave = 0; // Stage 2 feat 'untouched' counter
   state.waveState = 'intro';
   state.waveTimer = INTRO_SECONDS;
   state.waveTime = 0;
+  // Stage 2 feat 'unbroken': reaching Night 7 with no house lost.
+  // The popup is written here (waves.js owns startWave) in the same
+  // shape main.js popups use.
+  for (const feat of checkWaveStartFeats(state)) {
+    state.popups.push({ x: 640, y: 240, text: 'FEAT! ' + feat.icon + ' ' + feat.name.toUpperCase(), color: '#ffd76a', t: 0, life: 1.6, big: true });
+  }
   // Night banner: the night's name up front, the Moon's own warning on
   // boss nights (its full PHASE / rain / feed rules live in the HUD's
   // boss lines — bosses.js moonBannerText — so the banner stays one line).
@@ -134,8 +153,9 @@ export function updateWave(state, dtScaled) {
   }
 
   // Wave over: all non-soot lanterns gone (clear) or out of rockets with
-  // lanterns still up. Quota decides clear vs missed.
-  const quotaNeed = Math.ceil(state.waveLanternTotal * state.waveSpec.quota);
+  // lanterns still up. Quota decides clear vs missed (quotaNeeded applies
+  // the 'paper-lanterns' recipe: first 3 lanterns free from quota).
+  const quotaNeed = quotaNeeded(state);
   const cleared = state.waveIgnited >= quotaNeed;
   state.waveState = cleared ? 'clear' : 'missed';
   state.waveTimer = INTRO_SECONDS;

@@ -7,6 +7,9 @@
 
 import { W, H, GROUND_Y, ROCKET_BLAST, WIN_CONDITION, DIFFICULTIES, DIFFICULTY_IDS, COLORS, COLOR_HEX, nightName, nightLabel, moonPhaseFor, expectedTypeCounts, waveSpec } from './config.js';
 import { moonWeakPointText } from './bosses.js';
+import { drawDraftScreen } from './draft.js';
+import { quotaNeeded } from './waves.js';
+import { nextGoal, unlockedFeats } from './feats.js';
 
 const FONT = (px, weight) => `${weight || 700} ${px}px "Trebuchet MS", "Segoe UI", Verdana, sans-serif`;
 
@@ -33,6 +36,12 @@ export function drawHUD(ctx, state) {
   }
   if (state.mode === 'gameover') {
     drawGameOver(ctx, state);
+    return;
+  }
+  // Stage 2: the between-wave draft has its own full screen (road strip
+  // + 3 recipe cards + coins + reroll), drawn over the dimmed board.
+  if (state.mode === 'draft') {
+    drawDraftScreen(ctx, state);
     return;
   }
   drawScore(ctx, state);
@@ -98,8 +107,9 @@ function drawWave(ctx, state) {
     const quota = state.waveSpec ? `QUOTA ${Math.round(state.waveSpec.quota * 100)}%` : '';
     if (state.mutator) drawMutatorIcon(ctx, 24, 50, state.mutator === 'WIND' ? 'wind' : state.mutator === 'MAGNET' ? 'magnet' : 'moon');
     ctx.fillText((state.nightName || nightName(state.wave)).toUpperCase() + '  ·  ' + (state.waveSpec ? state.waveSpec.pattern.toUpperCase() + mut + '  ' + quota : ''), state.mutator ? 44 : 24, 46);
-    // Quota progress bar under the wave label.
-    const need = state.waveSpec ? Math.ceil(state.waveLanternTotal * state.waveSpec.quota) : 1;
+    // Quota progress bar under the wave label. Stage 2: quotaNeeded()
+    // applies the 'paper-lanterns' recipe (first 3 lanterns free).
+    const need = quotaNeeded(state);
     const k = Math.min(1, state.waveIgnited / Math.max(1, need));
     ctx.fillStyle = 'rgba(255,255,255,0.18)';
     ctx.fillRect(24, 66, 150, 6);
@@ -284,6 +294,11 @@ function drawRockets(ctx, state) {
   ctx.font = FONT(12, 700);
   ctx.fillStyle = 'rgba(232,236,255,0.75)';
   ctx.fillText('ROCKETS', 28, H - 44);
+  // Stage 2: the run's coin counter (reroll currency) rides with the
+  // rockets — visible every wave, never covering the board.
+  ctx.font = FONT(13, 800);
+  ctx.fillStyle = '#ffd76a';
+  ctx.fillText('◆ COINS ' + (state.coins || 0), 28, H - 64);
   ctx.restore();
 }
 
@@ -538,11 +553,46 @@ function drawGameOver(ctx, state) {
     ctx.fillStyle = 'rgba(232,236,255,0.75)';
     ctx.fillText('YOUR BIGGEST CHAIN — FROZEN AT ITS PEAK', W / 2, 490);
   }
+  // Stage 2: feats earned this run, the next goal, the last 3 runs and
+  // the workshop purse (banked coins). The existing lines above stay
+  // where they were; only "Press R" moves down to make room.
+  const feats = unlockedFeats(state);
+  ctx.font = FONT(14, 800);
+  ctx.fillStyle = '#ffd76a';
+  ctx.fillText(
+    feats.length
+      ? 'FEATS:  ' + feats.map((f) => f.icon + ' ' + f.name).join('   ·   ')
+      : 'FEATS:  none yet — light a chain of 5 to start',
+    W / 2,
+    524,
+  );
+  ctx.font = FONT(14, 700);
+  ctx.fillStyle = '#2de2a6';
+  ctx.fillText(nextGoal(state), W / 2, 550);
+  const purse = state.purse || { coins: 0, runs: 0 };
+  ctx.font = FONT(12, 800);
+  ctx.fillStyle = 'rgba(232,236,255,0.75)';
+  ctx.fillText('LAST RUNS  ·  WORKSHOP PURSE: ' + purse.coins + ' COINS', W / 2, 578);
+  const runs = state.runs || [];
+  ctx.font = FONT(13, 700);
+  ctx.fillStyle = '#ffffff';
+  if (runs.length) {
+    runs.forEach((run, i) => {
+      ctx.fillText(
+        (i + 1) + '.  ' + Number(run.score || 0).toLocaleString('en-US') +
+        '  ·  NIGHT ' + (run.wave || 0) + '  ·  ' + (run.date || '') + '  ·  ' + (run.difficulty || ''),
+        W / 2,
+        600 + i * 20,
+      );
+    });
+  } else {
+    ctx.fillText('No earlier runs yet — this is your first festival.', W / 2, 600);
+  }
   const blink = 0.6 + 0.4 * Math.sin(state.time * 4);
   ctx.globalAlpha = blink;
   ctx.font = FONT(26, 800);
   ctx.fillStyle = '#ffffff';
-  ctx.fillText('Press R to restart', W / 2, 560);
+  ctx.fillText('Press R to restart', W / 2, 690);
   ctx.restore();
   void ROCKET_BLAST;
   void GROUND_Y;
