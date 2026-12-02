@@ -116,10 +116,10 @@ export function victoryReasonText(reason) {
 // CONTINUE ENDLESS only works when state.endlessUnlocked is true — the
 // button still draws (dimmed) when locked, so the unlock is visible.
 export const VICTORY_BUTTONS = {
-  again: { x: 150, y: 656, w: 240, h: 44, label: 'RUN AGAIN  [R]' },
-  same: { x: 410, y: 656, w: 240, h: 44, label: 'SAME SEED  [S]' },
-  endless: { x: 670, y: 656, w: 240, h: 44, label: 'ENDLESS  [E]' },
-  menu: { x: 930, y: 656, w: 200, h: 44, label: 'MENU  [M]' },
+  again: { x: 150, y: 662, w: 240, h: 42, label: 'RUN AGAIN  [R]' },
+  same: { x: 410, y: 662, w: 240, h: 42, label: 'SAME SEED  [S]' },
+  endless: { x: 670, y: 662, w: 240, h: 42, label: 'ENDLESS  [E]' },
+  menu: { x: 930, y: 662, w: 200, h: 42, label: 'MENU  [M]' },
 };
 export function victoryAtPoint(x, y) {
   for (const key of ['again', 'same', 'endless', 'menu']) {
@@ -220,12 +220,12 @@ export function drawVictoryScreen(ctx, state) {
     ctx.roundRect(cx, cy, cellW, cellH, 8);
     ctx.fill();
     ctx.stroke();
-    ctx.font = FONT(11, 800);
+    ctx.font = FONT(14, 800);
     ctx.fillStyle = 'rgba(232,236,255,0.65)';
-    ctx.fillText(cell.label, cx + cellW / 2, cy + 7);
+    ctx.fillText(cell.label, cx + cellW / 2, cy + 6);
     ctx.font = FONT(22, 800);
     ctx.fillStyle = '#ffffff';
-    ctx.fillText(cell.value, cx + cellW / 2, cy + 23);
+    ctx.fillText(cell.value, cx + cellW / 2, cy + 24);
   });
 
   // Score-by-wave bar chart.
@@ -247,10 +247,10 @@ export function drawVictoryScreen(ctx, state) {
       const by = chartY + 24 + (chartH - bh);
       ctx.fillStyle = g.wave === 7 || g.wave === 10 ? '#ffd76a' : '#3da5ff';
       ctx.fillRect(bx, by, barW, bh);
-      ctx.font = FONT(11, 800);
+      ctx.font = FONT(12, 800);
       ctx.fillStyle = '#ffffff';
       ctx.fillText(g.gain >= 1000 ? Math.round(g.gain / 100) / 10 + 'k' : String(g.gain), bx + barW / 2, by - 15);
-      ctx.font = FONT(11, 700);
+      ctx.font = FONT(12, 700);
       ctx.fillStyle = 'rgba(232,236,255,0.75)';
       ctx.fillText('N' + g.wave, bx + barW / 2, chartY + 24 + chartH + 4);
     });
@@ -261,27 +261,42 @@ export function drawVictoryScreen(ctx, state) {
   }
 
   // Bottom two columns: feats + next goal (left), last 3 runs (right).
-  // Kept below the chart's N-labels (chart bottom ~532) with a clear gap.
-  const colY = 566;
+  // Kept below the chart's N-labels (chart bottom ~544) with a clear gap.
+  const colY = 562;
   ctx.textAlign = 'left';
   ctx.font = FONT(14, 800);
   ctx.fillStyle = '#ffd76a';
   ctx.fillText('FEATS  ' + v.featsCount + '/' + v.featsTotal, 90, colY);
-  ctx.font = FONT(13, 700);
+  ctx.font = FONT(14, 700);
   ctx.fillStyle = '#ffffff';
   const featText = v.feats.length
     ? v.feats.map((f) => f.icon + ' ' + f.name).join('   ·   ')
     : 'No feats yet';
   const featLines = wrapText(ctx, featText, 560).slice(0, 2);
   featLines.forEach((line, i) => ctx.fillText(line, 90, colY + 22 + i * 18));
-  ctx.font = FONT(13, 700);
-  ctx.fillStyle = '#2de2a6';
-  ctx.fillText(v.nextGoalText, 90, colY + 62);
+  // Stage 1 v2.1 — NEXT GOAL as a gold-framed pill, 16 px, so the next
+  // step reads at 300 px. One line: the longest goal string (~50 chars)
+  // fits the 560-px left column at 16 px.
+  const goalText = v.nextGoalText;
+  ctx.font = FONT(16, 800);
+  const goalW = Math.min(560, Math.ceil(ctx.measureText(goalText).width) + 36);
+  const goalY = colY + 58;
+  ctx.fillStyle = 'rgba(255,215,106,0.12)';
+  ctx.strokeStyle = '#ffd76a';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(90, goalY, goalW, 32, 10);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#ffd76a';
+  ctx.textAlign = 'center';
+  ctx.fillText(goalText, 90 + goalW / 2, goalY + 8);
+  ctx.textAlign = 'left';
 
   ctx.font = FONT(14, 800);
   ctx.fillStyle = '#ffd76a';
   ctx.fillText('LAST 3 RUNS  ·  PURSE ' + v.purseCoins + ' COINS', 700, colY);
-  ctx.font = FONT(13, 700);
+  ctx.font = FONT(14, 700);
   ctx.fillStyle = '#ffffff';
   if (v.runs.length) {
     v.runs.forEach((run, i) => {
@@ -309,7 +324,7 @@ export function drawVictoryScreen(ctx, state) {
     ctx.stroke();
     ctx.font = FONT(16, 800);
     ctx.fillStyle = locked ? 'rgba(232,236,255,0.45)' : key === 'again' ? '#ffd76a' : '#ffffff';
-    ctx.fillText(locked ? 'ENDLESS LOCKED' : b.label, b.x + b.w / 2, b.y + 14);
+    ctx.fillText(locked ? 'ENDLESS LOCKED' : b.label, b.x + b.w / 2, b.y + 13);
   }
   ctx.restore();
 }

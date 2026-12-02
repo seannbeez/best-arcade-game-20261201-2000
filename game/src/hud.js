@@ -5,7 +5,8 @@
 // right, rockets bottom left, Hang Time bar bottom right, launcher above
 // the skyline (drawn in render.js via main.js).
 
-import { W, H, GROUND_Y, ROCKET_BLAST, WIN_CONDITION, DIFFICULTIES, DIFFICULTY_IDS, COLORS, COLOR_HEX, SHELL_IDS, shellFor, nightName, nightLabel, moonPhaseFor, expectedTypeCounts, waveSpec } from './config.js';
+import { W, H, GROUND_Y, ROCKET_BLAST, WIN_CONDITION, DIFFICULTIES, DIFFICULTY_IDS, COLORS, COLOR_HEX, SHELL_IDS, shellFor, nightName, nightLabel, moonPhaseFor, expectedTypeCounts, waveSpec, sootSpeed } from './config.js';
+import { ROAD_NAMES, drawRoadMiniStrip } from './road.js';
 import { moonWeakPointText } from './bosses.js';
 import { drawDraftScreen } from './draft.js';
 import { drawVictoryScreen } from './victory.js';
@@ -56,14 +57,20 @@ export function drawHUD(ctx, state) {
   drawWave(ctx, state);
   drawHouses(ctx, state);
   drawWinLosePills(ctx, state);
-  drawIncomingPanel(ctx, state);
-  drawSootWarning(ctx, state);
+  const panelVisible = drawIncomingPanel(ctx, state);
+  drawRoadMiniStrip(ctx, state, state.time);
+  drawRuleBanner(ctx, state);
+  const stripVisible = drawSootWarning(ctx, state);
   drawRockets(ctx, state);
   drawHangBar(ctx, state);
   drawShellDock(ctx, state);
   drawChainCounter(ctx, state);
   drawBanner(ctx, state);
-  drawPopups(ctx, state);
+  // The popup feed starts below the NEXT NIGHT panel (y88..246) when it
+  // shows, below the red Soot strip (y186..226) when that shows, and at
+  // the top-right y88 otherwise — never over either of them.
+  const feedTop = panelVisible ? 258 : stripVisible ? 236 : 88;
+  drawPopups(ctx, state, feedTop);
   // The debug scenes (?scene=) freeze the sim with paused = true so a
   // screenshot catches the peak frame; state.sceneFreeze marks that
   // freeze, and the PAUSED veil must not cover the shot it exists to take.
@@ -106,9 +113,11 @@ function drawWave(ctx, state) {
     ctx.fillStyle = '#f2efff';
     ctx.fillRect(24, 66, 150 * k, 6);
     const phase = moonPhaseFor(state.boss.hp, state.boss.maxHp);
-    ctx.font = FONT(11, 700);
+    ctx.font = FONT(12, 700);
     ctx.fillStyle = '#ffd76a';
-    ctx.fillText('PHASE ' + phase + '/3  ·  RAINS SOOT EVERY 10s  ·  FEEDS THE SKY EVERY 6s', 24, 82);
+    // Stage 1 v2.1 — kept short on purpose: the full line ran under the
+    // centred rule banner. Same facts (phase, 10-s rain, 6-s feed).
+    ctx.fillText('PHASE ' + phase + '/3  ·  SOOT RAIN 10s  ·  FEED 6s', 24, 82);
     ctx.fillStyle = 'rgba(232,236,255,0.85)';
     ctx.fillText(moonWeakPointText(), 24, 100);
   } else {
@@ -125,7 +134,7 @@ function drawWave(ctx, state) {
     ctx.fillStyle = k >= 1 ? '#2de2a6' : '#ffb400';
     ctx.fillRect(24, 66, 150 * k, 6);
     // Festival countdown to the Grand Finale — text only, no real clock.
-    ctx.font = FONT(11, 700);
+    ctx.font = FONT(12, 700);
     ctx.fillStyle = '#ffd76a';
     ctx.fillText(nightLabel(state.wave), 24, 82);
   }
@@ -136,7 +145,7 @@ function drawWave(ctx, state) {
 // clip. (cx, y) is the pill's top-centre; height is fixed at 22 px.
 function drawPill(ctx, cx, y, text, fg, bg, border) {
   ctx.save();
-  ctx.font = FONT(11, 800);
+  ctx.font = FONT(12, 800);
   const w = Math.ceil(ctx.measureText(text).width) + 24;
   const h = 22;
   const x = cx - w / 2;
@@ -160,21 +169,28 @@ function drawPill(ctx, cx, y, text, fg, bg, border) {
 // score, the wave label, or the houses; the text is the WIN_CONDITION.
 function drawWinLosePills(ctx, state) {
   void state;
-  drawPill(ctx, 400, 14, 'WIN · ' + WIN_CONDITION.winText, '#2de2a6', 'rgba(45,226,166,0.14)', '#2de2a6');
-  drawPill(ctx, 880, 14, 'LOSE · ' + WIN_CONDITION.loseText, '#ff5a5f', 'rgba(255,90,95,0.14)', '#ff5a5f');
+  drawPill(ctx, 380, 14, 'WIN · ' + WIN_CONDITION.winText, '#2de2a6', 'rgba(45,226,166,0.14)', '#2de2a6');
+  drawPill(ctx, 900, 14, 'LOSE · ' + WIN_CONDITION.loseText, '#ff5a5f', 'rgba(255,90,95,0.14)', '#ff5a5f');
 }
 
 // Stage 1, item 6 — INCOMING panel: what the NEXT night brings. Slim
-// (160 px) right rail under the houses, y 88..~250, so it never covers
-// the middle third of the board. Per-type counts are weight estimates
+// right rail under the houses, y 88..246, so it never covers the middle
+// third of the board. Per-type counts are weight estimates
 // (config.expectedTypeCounts) and printed with "~"; rockets / quota /
 // soot are exact, taken from nextWaveSpec. When there is no next spec
 // (very first frames) the panel stays hidden.
+// Stage 1 v2.1: hidden on Night 7+ (the cover wave — the road strip and
+// the Soot strip own the frame there) and every line bumped to 14 px, so
+// no 11-px text survives. The night line uses the road's short names so
+// "GRAND FINALE AT THE RIVER" cannot spill out of the 240-px panel.
+// Returns true while the panel is showing (the popup feed starts below
+// it).
 function drawIncomingPanel(ctx, state) {
+  if ((state.wave || 0) >= 7) return false;
   const next = state.nextWaveSpec || (state.wave ? waveSpec(state.wave + 1, state.difficulty || 'festival') : null);
-  if (!next) return;
+  if (!next) return false;
   const counts = expectedTypeCounts(next.lanterns);
-  const x0 = W - 24 - 160;
+  const x0 = W - 24 - 240;
   const y0 = 88;
   const h = 158;
   ctx.save();
@@ -182,21 +198,22 @@ function drawIncomingPanel(ctx, state) {
   ctx.strokeStyle = 'rgba(232,236,255,0.25)';
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.roundRect(x0, y0, 160, h, 8);
+  ctx.roundRect(x0, y0, 240, h, 8);
   ctx.fill();
   ctx.stroke();
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  ctx.font = FONT(12, 800);
+  ctx.font = FONT(14, 800);
   ctx.fillStyle = '#ffd76a';
   ctx.fillText('NEXT NIGHT', x0 + 10, y0 + 8);
-  ctx.font = FONT(11, 700);
+  ctx.font = FONT(14, 700);
   ctx.fillStyle = '#ffffff';
-  ctx.fillText('NIGHT ' + next.wave + ' · ' + nightName(next.wave).toUpperCase(), x0 + 10, y0 + 26);
+  const nextName = next.wave <= 7 ? ROAD_NAMES[next.wave] : 'Beyond the Finale';
+  ctx.fillText('NIGHT ' + next.wave + ' · ' + nextName.toUpperCase(), x0 + 10, y0 + 30);
   ctx.strokeStyle = 'rgba(232,236,255,0.20)';
   ctx.beginPath();
-  ctx.moveTo(x0 + 10, y0 + 46);
-  ctx.lineTo(x0 + 150, y0 + 46);
+  ctx.moveTo(x0 + 10, y0 + 52);
+  ctx.lineTo(x0 + 230, y0 + 52);
   ctx.stroke();
   const rows = [
     ['Standard ~' + counts.standard, '#e8ecff'],
@@ -204,25 +221,73 @@ function drawIncomingPanel(ctx, state) {
     ['Gold ~' + counts.gold + ' — worth x3', '#ffd76a'],
     ['Soot ' + next.soot + ' — defuse first', '#ff5a5f'],
   ];
-  ctx.font = FONT(11, 700);
+  ctx.font = FONT(14, 700);
   rows.forEach((row, i) => {
     ctx.fillStyle = row[1];
-    ctx.fillText(row[0], x0 + 10, y0 + 54 + i * 18);
+    ctx.fillText(row[0], x0 + 10, y0 + 60 + i * 20);
   });
   ctx.fillStyle = 'rgba(232,236,255,0.85)';
-  ctx.fillText('ROCKETS ' + next.rockets + ' · QUOTA ' + Math.round(next.quota * 100) + '%', x0 + 10, y0 + 130);
+  ctx.fillText('ROCKETS ' + next.rockets + ' · QUOTA ' + Math.round(next.quota * 100) + '%', x0 + 10, y0 + 136);
   ctx.restore();
+  return true;
 }
 
-// Stage 1, item 5 — red warning pill while the Moon's Soot rain is 3 s
-// out. Centred at y 148: below the chain counter, above the banner, so
-// it collides with neither. The bosses.js popup fires once at the same
-// moment; this pill persists for the whole 3 s window.
+// Stage 1 v2.1 — wide red strip, y186..226, only while a Soot lantern
+// is <= 3 s from the ground. The countdown is derived from the live
+// fall, not a new timer: time-to-land = (GROUND_Y - y) / fall speed,
+// the same speed the sim uses (sootSpeed(wave, difficulty) x the
+// 'soot-ward' recipe multiplier when owned). On boss waves the Moon's
+// rain has no falling lantern yet, so the existing boss.sootTimer <= 3
+// rule stays — the text then says STORM, not LANDS, because the rain
+// is still N seconds from spawning. Returns true while the strip is
+// showing, so the popup feed can start below it.
 function drawSootWarning(ctx, state) {
+  let seconds = null;
+  let storm = false;
   const boss = state.boss;
-  if (!boss || boss.dead) return;
-  if (boss.sootTimer > 3) return;
-  drawPill(ctx, W / 2, 148, 'SOOT STORM INCOMING — defuse or dodge', '#ffffff', 'rgba(255,59,59,0.92)', '#ff8a8a');
+  if (boss && !boss.dead) {
+    if (boss.sootTimer <= 3) {
+      seconds = Math.max(1, Math.ceil(boss.sootTimer));
+      storm = true;
+    }
+  } else {
+    const sootMult = (state.recipeMods && state.recipeMods.sootMult) || 1;
+    const speed = sootSpeed(state.wave, state.difficulty) * sootMult;
+    if (speed > 0) {
+      for (const l of state.lanterns || []) {
+        if (l.type !== 'soot' || l.state === 'dead') continue;
+        const t = (GROUND_Y - l.y) / speed;
+        if (t <= 3 && (seconds === null || t < seconds)) seconds = t;
+      }
+      if (seconds !== null) seconds = Math.max(1, Math.ceil(seconds));
+    }
+  }
+  if (seconds === null) return false;
+  const x0 = 120;
+  const w = 920;
+  const y0 = 186;
+  const h = 40;
+  ctx.save();
+  ctx.fillStyle = 'rgba(255,59,59,0.92)';
+  ctx.strokeStyle = '#ff8a8a';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(x0, y0, w, h, 8);
+  ctx.fill();
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = FONT(20, 800);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(
+    storm
+      ? 'SOOT STORM IN ' + seconds + ' s — A HOUSE IS AT RISK'
+      : 'SOOT LANDS IN ' + seconds + ' s — A HOUSE IS AT RISK',
+    x0 + w / 2,
+    y0 + h / 2 + 1,
+  );
+  ctx.restore();
+  return true;
 }
 
 // Small vector icons for the mutator slot (no emoji — canvas strokes).
@@ -262,26 +327,29 @@ function drawMutatorIcon(ctx, x, y, kind) {
 
 function drawHouses(ctx, state) {
   ctx.save();
+  // Stage 1 v2.1 — houses 2x: 32-px bodies on a 52-px pitch, so the row
+  // reads at 300 px; the label carries the live count ("HOUSES 4/5").
   for (let i = 0; i < 5; i++) {
-    const x = W - 30 - i * 34;
+    const x = W - 30 - i * 52;
     const y = 22;
     const lit = i < state.houses;
     ctx.fillStyle = lit ? '#ffd76a' : 'rgba(255,255,255,0.14)';
-    // Tiny house: square + roof triangle + door.
+    // House: square + roof triangle + door, doubled from v2.
     ctx.beginPath();
-    ctx.moveTo(x - 11, y + 2);
-    ctx.lineTo(x, y - 9);
-    ctx.lineTo(x + 11, y + 2);
+    ctx.moveTo(x - 22, y + 4);
+    ctx.lineTo(x, y - 18);
+    ctx.lineTo(x + 22, y + 4);
     ctx.closePath();
     ctx.fill();
-    ctx.fillRect(x - 8, y + 2, 16, 11);
+    ctx.fillRect(x - 16, y + 4, 32, 22);
     ctx.fillStyle = lit ? '#1a0f33' : 'rgba(255,255,255,0.10)';
-    ctx.fillRect(x - 2, y + 6, 4, 7);
+    ctx.fillRect(x - 4, y + 12, 8, 14);
   }
   ctx.textAlign = 'right';
-  ctx.font = FONT(12, 700);
-  ctx.fillStyle = 'rgba(232,236,255,0.75)';
-  ctx.fillText('HOUSES', W - 24, 44);
+  ctx.textBaseline = 'top';
+  ctx.font = FONT(14, 800);
+  ctx.fillStyle = 'rgba(232,236,255,0.9)';
+  ctx.fillText('HOUSES ' + state.houses + '/5', W - 24, 54);
   ctx.restore();
 }
 
@@ -377,21 +445,74 @@ function drawChainCounter(ctx, state) {
   if (!state.chain.active && n === 0) return;
   const pulse = state.chainPulse || 0;
   const scale = 1 + pulse * 0.35;
-  ctx.save();
-  ctx.translate(W / 2, 108);
-  ctx.scale(scale, scale);
-  ctx.textAlign = 'center';
-  ctx.font = FONT(30, 800);
-  ctx.fillStyle = n >= 5 ? '#ffd76a' : '#ffffff';
-  ctx.fillText('CHAIN ' + n, 0, 0);
+  // Stage 1 v2.1 — giant chain, 76 px, with the multiplier tag BESIDE
+  // it on the same baseline, the whole block centred: "CHAIN 18" +
+  // "×1.5 RAINBOW", never stacked. Shared baseline y176 keeps the block
+  // clear of the finale pattern (heart top y245) and 10 px above the red
+  // Soot strip (y186); a dark shadow keeps it legible over embers.
   const tags = [];
-  if (state.chain.chromaUsed) tags.push('CHROMA x2');
-  if (state.chain.colors.length >= 5) tags.push('RAINBOW');
-  if (tags.length) {
-    ctx.font = FONT(14, 800);
-    ctx.fillStyle = '#2de2a6';
-    ctx.fillText(tags.join('  ·  '), 0, 34);
+  if (state.chain.chromaUsed) tags.push('×2 CHROMA');
+  if (state.chain.colors.length >= 5) tags.push('×1.5 RAINBOW');
+  const tagText = tags.join('  ·  ');
+  ctx.save();
+  ctx.translate(W / 2, 176);
+  ctx.scale(scale, scale);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.font = FONT(76, 800);
+  const mainText = 'CHAIN ' + n;
+  const mainW = ctx.measureText(mainText).width;
+  ctx.font = FONT(28, 800);
+  const tagW = tagText ? ctx.measureText(tagText).width : 0;
+  const gap = tagText ? 24 : 0;
+  const totalW = mainW + gap + tagW;
+  const x = -totalW / 2;
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.font = FONT(76, 800);
+  ctx.fillText(mainText, x + 3, 3);
+  if (tagText) {
+    ctx.font = FONT(28, 800);
+    ctx.fillText(tagText, x + mainW + gap + 3, 3);
   }
+  ctx.font = FONT(76, 800);
+  ctx.fillStyle = n >= 5 ? '#ffd76a' : '#ffffff';
+  ctx.fillText(mainText, x, 0);
+  if (tagText) {
+    // Dark pill behind the tag only, so the green multiplier holds its
+    // contrast over bright explosion rings and the Moon's face.
+    ctx.font = FONT(28, 800);
+    ctx.fillStyle = 'rgba(4,6,20,0.62)';
+    ctx.beginPath();
+    ctx.roundRect(x + mainW + gap - 10, -24, tagW + 20, 34, 10);
+    ctx.fill();
+    ctx.fillStyle = '#2de2a6';
+    ctx.fillText(tagText, x + mainW + gap, 0);
+  }
+  ctx.restore();
+}
+
+// Stage 1 v2.1 — the one-sentence rule, always visible during play:
+// big, high-contrast, top-centre under the score, on a dark pill so it
+// holds over bright lanterns. Clear of the score label above it and of
+// the giant chain block below it.
+function drawRuleBanner(ctx, state) {
+  void state;
+  const text = 'ONE BLAST LIGHTS THEM ALL — DEFUSE THE SOOT';
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.font = FONT(20, 800);
+  const w = Math.ceil(ctx.measureText(text).width) + 36;
+  const x = W / 2 - w / 2;
+  ctx.fillStyle = 'rgba(4,6,20,0.5)';
+  ctx.strokeStyle = 'rgba(255,215,106,0.45)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(x, 76, w, 28, 14);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(text, W / 2, 80);
   ctx.restore();
 }
 
@@ -399,38 +520,67 @@ function drawBanner(ctx, state) {
   if (!state.banner) return;
   ctx.save();
   ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
   ctx.globalAlpha = Math.min(1, state.banner.t * 2);
+  // Stage 1 v2.1 — the banner lives BELOW the finale pattern (heart
+  // bottom y487) instead of across its middle: text y500, sub y562,
+  // clear of the launcher (y636) and the shell dock (y672).
   ctx.font = FONT(54, 800);
   ctx.fillStyle = 'rgba(0,0,0,0.5)';
-  ctx.fillText(state.banner.text, W / 2 + 2, 252);
+  ctx.fillText(state.banner.text, W / 2 + 2, 502);
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(state.banner.text, W / 2, 250);
+  ctx.fillText(state.banner.text, W / 2, 500);
   if (state.banner.sub) {
     ctx.font = FONT(20, 700);
     ctx.fillStyle = '#ffd76a';
-    ctx.fillText(state.banner.sub, W / 2, 312);
+    ctx.fillText(state.banner.sub, W / 2, 562);
   }
   ctx.restore();
 }
 
-function drawPopups(ctx, state) {
+// Stage 1 v2.1 — the popup FEED: every popup (+points, CHROMA,
+// RAINBOW, FEAT, boss calls, chain summaries) renders as a right-rail
+// feed row instead of over the lanterns. Max 4 rows, 18 px, big
+// announcements first then newest first, a dark pill behind each row
+// so the text never fights the sky. `top` is the first row's y —
+// drawHUD sets it below the NEXT NIGHT panel / Soot strip when either
+// is showing. Producers keep pushing {x, y, text, ...} unchanged; only
+// this renderer moves, so no scoring, spawn or chain logic changes.
+function drawPopups(ctx, state, top) {
+  const items = state.popups;
+  if (!items.length) return;
+  const ordered = items
+    .map((p, i) => ({ p, i }))
+    .sort((a, b) => (b.p.big - a.p.big) || (b.i - a.i))
+    .slice(0, 4);
   ctx.save();
-  ctx.textAlign = 'center';
-  // Big cascades fire several popups in one tick; stack them with a
-  // minimum vertical gap so they never print on top of each other.
-  const sorted = state.popups.slice().sort((a, b) => a.y - b.y);
-  let lastY = -100;
-  for (const p of sorted) {
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  const rowH = 30;
+  const xRight = W - 24;
+  ordered.forEach(({ p }, row) => {
     const k = 1 - p.t / p.life;
-    const rise = (1 - k) * 34;
-    let y = p.y - rise;
-    if (y < lastY + 26) y = lastY + 26;
-    lastY = y;
-    ctx.globalAlpha = Math.max(0, Math.min(1, k * 2));
-    ctx.font = FONT(p.big ? 30 : 20, 800);
+    const alpha = Math.max(0, Math.min(1, k * 2));
+    const y = top + row * rowH;
+    ctx.font = FONT(18, 800);
+    let text = p.text;
+    let w = Math.ceil(ctx.measureText(text).width) + 24;
+    const maxW = 480;
+    while (w > maxW && text.length > 4) {
+      text = text.slice(0, -2) + '…';
+      w = Math.ceil(ctx.measureText(text).width) + 24;
+    }
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = 'rgba(4,6,20,0.68)';
+    ctx.strokeStyle = 'rgba(232,236,255,0.22)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(xRight - w, y, w, 26, 8);
+    ctx.fill();
+    ctx.stroke();
     ctx.fillStyle = p.color || '#ffffff';
-    ctx.fillText(p.text, p.x, y);
-  }
+    ctx.fillText(text, xRight - 12, y + 14);
+  });
   ctx.restore();
 }
 

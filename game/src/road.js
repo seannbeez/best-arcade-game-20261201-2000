@@ -6,7 +6,7 @@
 // pattern come from state.nextWaveSpec, which startWave() already keeps
 // one wave ahead.
 
-import { W, NIGHT_NAMES, waveSpec } from './config.js';
+import { W, NIGHT_NAMES, waveSpec, isBossWave } from './config.js';
 
 export const ROAD_NODE_Y = 46;
 export const ROAD_FIRST_X = 110;
@@ -113,9 +113,78 @@ export function drawRoadStrip(ctx, state, currentNight, t) {
       ctx.font = '800 13px "Trebuchet MS", "Segoe UI", Verdana, sans-serif';
       ctx.fillText(String(node.night), x, y - 8);
     }
-    ctx.font = '700 11px "Trebuchet MS", "Segoe UI", Verdana, sans-serif';
+    ctx.font = '700 12px "Trebuchet MS", "Segoe UI", Verdana, sans-serif';
     ctx.fillStyle = node.status === 'done' ? '#ffd76a' : node.status === 'active' ? '#ffffff' : 'rgba(232,236,255,0.55)';
     ctx.fillText(node.name.toUpperCase(), x, y + 22);
+  }
+  ctx.restore();
+}
+
+// Stage 1 v2.1 — the compact Festival Road for the play HUD: the same
+// 7 nodes, shrunk to the top-left under the wave block (label y106,
+// nodes cy 142), so the journey framing reads on the cover without a
+// full-width strip. Boss waves hide it — the Moon's own HUD lines own
+// that corner there. Beyond Night 7 every node is done and the label
+// says so.
+export function drawRoadMiniStrip(ctx, state, t) {
+  if (isBossWave(state.wave)) return;
+  const wave = state.wave || 1;
+  const nodes = roadStatus(Math.min(wave, 8));
+  ctx.save();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.font = '800 14px "Trebuchet MS", "Segoe UI", Verdana, sans-serif';
+  ctx.fillStyle = '#ffd76a';
+  ctx.fillText(wave > 7 ? 'BEYOND THE FINALE' : 'NIGHT ' + wave + ' OF 7', 24, 106);
+  const cy = 142;
+  const x0 = 30;
+  const step = 32;
+  ctx.strokeStyle = 'rgba(255,215,106,0.4)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(x0, cy);
+  ctx.lineTo(x0 + step * 6, cy);
+  ctx.stroke();
+  for (const node of nodes) {
+    const x = x0 + (node.night - 1) * step;
+    if (node.status === 'done') {
+      ctx.fillStyle = '#ffd76a';
+      ctx.beginPath();
+      ctx.arc(x, cy, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#1a0f33';
+      ctx.font = '800 12px "Trebuchet MS", "Segoe UI", Verdana, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('✓', x, cy - 8);
+      ctx.textAlign = 'left';
+    } else if (node.status === 'active') {
+      const pulse = 2 + 1.5 * Math.sin((t || 0) * 4);
+      ctx.strokeStyle = '#ffd76a';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(x, cy, 12 + pulse, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(x, cy, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#1a0f33';
+      ctx.font = '800 12px "Trebuchet MS", "Segoe UI", Verdana, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(String(node.night), x, cy - 8);
+      ctx.textAlign = 'left';
+    } else {
+      ctx.strokeStyle = 'rgba(232,236,255,0.45)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x, cy, 10, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(232,236,255,0.6)';
+      ctx.font = '800 12px "Trebuchet MS", "Segoe UI", Verdana, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(String(node.night), x, cy - 8);
+      ctx.textAlign = 'left';
+    }
   }
   ctx.restore();
 }
