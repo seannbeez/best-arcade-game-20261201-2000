@@ -778,32 +778,32 @@ function drawGameOver(ctx, state) {
   ctx.fillRect(houseX - 9, 122, 18, 12);
   ctx.fillStyle = '#231a05';
   ctx.fillRect(houseX - 3, 126, 6, 8);
-  ctx.font = FONT(18, 800);
+  ctx.font = FONT(20, 800);
   ctx.fillStyle = 'rgba(232,236,255,0.75)';
-  ctx.fillText('FINAL SCORE', W / 2, 160);
+  ctx.fillText('FINAL SCORE', W / 2, 164);
   ctx.font = FONT(72, 800);
   ctx.fillStyle = '#ffd76a';
-  ctx.fillText(String(state.score), W / 2, 228);
-  ctx.font = FONT(18, 700);
+  ctx.fillText(String(state.score), W / 2, 234);
+  ctx.font = FONT(20, 700);
   ctx.fillStyle = '#ffffff';
   ctx.fillText(
     'WAVE ' + (state.wave || 0) + '  ·  BEST CHAIN ' + (state.bestChain || state.bestChainEver || 0) +
     '  ·  HOUSES LEFT ' + (state.houses || 0),
     W / 2,
-    262,
+    270,
   );
   // Per-night bar chart (same conventions as victory.js): gains from
   // gameOverGains, gold for the final wave, values in k.
   const gains = gameOverGains(state);
-  ctx.font = FONT(16, 800);
+  ctx.font = FONT(20, 800);
   ctx.fillStyle = '#ffd76a';
-  ctx.fillText('SCORE BY NIGHT', W / 2, 296);
+  ctx.fillText('SCORE BY NIGHT', W / 2, 306);
   if (gains.length) {
     const maxGain = Math.max(...gains.map((g) => g.gain), 1);
     const chartX0 = 120;
     const chartX1 = 1160;
-    const chartTop = 304;
-    const chartH = 56;
+    const chartTop = 336;
+    const chartH = 52;
     const slot = (chartX1 - chartX0) / gains.length;
     const barW = Math.min(64, slot * 0.6);
     gains.forEach((g, i) => {
@@ -812,17 +812,17 @@ function drawGameOver(ctx, state) {
       const by = chartTop + (chartH - bh);
       ctx.fillStyle = g.wave === (state.wave || 0) ? '#ffd76a' : '#3da5ff';
       ctx.fillRect(bx, by, barW, bh);
-      ctx.font = FONT(16, 800);
+      ctx.font = FONT(20, 800);
       ctx.fillStyle = '#ffffff';
-      ctx.fillText(g.gain >= 1000 ? Math.round(g.gain / 100) / 10 + 'k' : String(g.gain), bx + barW / 2, by - 6);
-      ctx.font = FONT(16, 700);
+      ctx.fillText(g.gain >= 1000 ? Math.round(g.gain / 100) / 10 + 'k' : String(g.gain), bx + barW / 2, by - 8);
+      ctx.font = FONT(20, 700);
       ctx.fillStyle = 'rgba(232,236,255,0.75)';
-      ctx.fillText('N' + g.wave, bx + barW / 2, chartTop + chartH + 16);
+      ctx.fillText('N' + g.wave, bx + barW / 2, chartTop + chartH + 20);
     });
   } else {
-    ctx.font = FONT(16, 700);
+    ctx.font = FONT(20, 700);
     ctx.fillStyle = 'rgba(232,236,255,0.6)';
-    ctx.fillText('No wave scores recorded', W / 2, 336);
+    ctx.fillText('No wave scores recorded', W / 2, 364);
   }
   if (state.bestChainReplay && state.bestChainReplay.length) {
     // Mini replay of the biggest chain, frozen at its peak: its lantern
@@ -831,7 +831,7 @@ function drawGameOver(ctx, state) {
     const startX = W / 2 - ((n - 1) * 18);
     state.bestChainReplay.forEach((color, i) => {
       const cx = startX + i * 36;
-      const cy = 412;
+      const cy = 424;
       ctx.fillStyle = color;
       ctx.beginPath();
       ctx.ellipse(cx, cy, 11, 9.5, 0, 0, Math.PI * 2);
@@ -844,29 +844,36 @@ function drawGameOver(ctx, state) {
       ctx.fillStyle = '#2a1c10';
       ctx.fillRect(cx - 4, cy - 11, 8, 3);
     });
-    ctx.font = FONT(16, 700);
+    ctx.font = FONT(20, 700);
     ctx.fillStyle = 'rgba(232,236,255,0.75)';
-    ctx.fillText('YOUR BIGGEST CHAIN — FROZEN AT ITS PEAK', W / 2, 440);
+    ctx.fillText('YOUR BIGGEST CHAIN — FROZEN AT ITS PEAK', W / 2, 456);
   }
   // Stage 3 v2.1: feats earned this run (real counts, never "none yet"
   // when any feat is open — the count is the truth), the next goal, the
   // last runs from the stored history (bankRun sets state.runs in real
   // play; a demo scene with an empty store falls back to this run's own
   // summary, so the screen never claims a first festival when the run
-  // just ended), and the workshop purse.
+  // just ended), and the workshop purse. At 20 px the feat names need
+  // two lines: the first half rides with the count, the rest below.
   const feats = unlockedFeats(state);
-  const featText = 'FEATS ' + feats.length + '/12:  ' +
-    (feats.length ? feats.map((f) => f.icon + ' ' + f.name).join('   ·   ') : 'none yet — light a chain of 5 to start');
-  ctx.font = FONT(16, 800);
+  const featNames = feats.map((f) => f.icon + ' ' + f.name);
+  const featHalf = Math.ceil(featNames.length / 2);
+  const featLine1 = feats.length
+    ? 'FEATS ' + feats.length + '/12:  ' + featNames.slice(0, featHalf).join('   ·   ')
+    : 'FEATS 0/12:  none yet — light a chain of 5 to start';
+  ctx.font = FONT(20, 800);
   ctx.fillStyle = '#ffd76a';
-  ctx.fillText(featText, W / 2, 470);
-  ctx.font = FONT(16, 700);
+  ctx.fillText(featLine1, W / 2, 486);
+  if (featNames.length > featHalf) {
+    ctx.fillText(featNames.slice(featHalf).join('   ·   '), W / 2, 510);
+  }
+  ctx.font = FONT(20, 700);
   ctx.fillStyle = '#2de2a6';
-  ctx.fillText(nextGoal(state), W / 2, 494);
+  ctx.fillText(nextGoal(state), W / 2, 538);
   const purse = state.purse || { coins: 0, runs: 0 };
-  ctx.font = FONT(16, 800);
+  ctx.font = FONT(20, 800);
   ctx.fillStyle = 'rgba(232,236,255,0.75)';
-  ctx.fillText('LAST RUNS  ·  WORKSHOP PURSE: ' + purse.coins + ' COINS', W / 2, 520);
+  ctx.fillText('LAST RUNS  ·  WORKSHOP PURSE: ' + purse.coins + ' COINS', W / 2, 566);
   let runs = state.runs || [];
   if (!runs.length) {
     // No stored history (demo scene, empty store): the run that just
@@ -878,14 +885,14 @@ function drawGameOver(ctx, state) {
       difficulty: (state.difficulty || 'festival').toUpperCase(),
     }];
   }
-  ctx.font = FONT(16, 700);
+  ctx.font = FONT(20, 700);
   ctx.fillStyle = '#ffffff';
   runs.slice(0, 3).forEach((run, i) => {
     ctx.fillText(
       (i + 1) + '.  ' + Number(run.score || 0).toLocaleString('en-US') +
       '  ·  NIGHT ' + (run.wave || 0) + '  ·  ' + (run.date || '') + '  ·  ' + (run.difficulty || ''),
       W / 2,
-      540 + i * 20,
+      592 + i * 24,
     );
   });
   // Stage 3 v2.1: PRESS R as a solid gold pill — dark text on gold,
@@ -894,12 +901,12 @@ function drawGameOver(ctx, state) {
   ctx.strokeStyle = '#fff2c0';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.roundRect(W / 2 - 150, 612, 300, 42, 10);
+  ctx.roundRect(W / 2 - 150, 656, 300, 42, 10);
   ctx.fill();
   ctx.stroke();
   ctx.font = FONT(22, 800);
   ctx.fillStyle = '#231a05';
-  ctx.fillText('PRESS R TO RESTART', W / 2, 641);
+  ctx.fillText('PRESS R TO RESTART', W / 2, 685);
   ctx.restore();
   void ROCKET_BLAST;
   void GROUND_Y;

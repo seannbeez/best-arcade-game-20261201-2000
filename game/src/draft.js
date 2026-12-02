@@ -1,4 +1,4 @@
-// BOOM BLOOM — draft.js (Stage 2, item 1)
+// BOOM BLOOM — draft.js (Stage 2, v2.1-rebuild)
 // The between-wave draft: PICK 1 OF 3 RECIPES + COINS + REROLL.
 // Opens after every cleared non-boss wave (waves 1–4, 6; never after a
 // boss wave, never after a missed wave, never before Night 1, never
@@ -13,6 +13,9 @@
 // and earned from chains (+1 per 5 chain), wave clears (+5) and Gold /
 // Big ignitions (scoring.js). Picking a recipe the run already owns
 // banks +5 coins instead of stacking the effect.
+// Type floor: every player-facing string on this screen is >= 16 px
+// (card effect 20 px, REWARD / RISK 18 px, title 48 px) so the draft
+// reads at a 300 px downscale.
 
 import { W, H, COLORS, LANTERN_TYPES, SHELLS, DIFFICULTIES } from './config.js';
 import { makeRng, hashSeed } from './rng.js';
@@ -24,23 +27,22 @@ import { selectedShell } from './shells.js';
 
 const FONT = (px, weight) => `${weight || 700} ${px}px "Trebuchet MS", "Segoe UI", Verdana, sans-serif`;
 
-// Card geometry — 3 big cards, readable at a 300 px downscale: the name
-// is 24 px, the effect wraps at 16 px, the REWARD / RISK lines are
-// 14 px each (RISK in red-orange, COST in muted white). Cards are 315 px
-// tall so the bottom strip has room for YOUR BUILD + THE ALMANAC.
+// Card geometry — 3 big cards: name 24 px, effect 20 px (2 lines),
+// REWARD / RISK 18 px (2 lines each). The title above is 48 px, so
+// the shot has two giant blocks (title + 52 px card icons).
 export const DRAFT_CARDS = [
-  { x: 150, y: 190, w: 300, h: 315 },
-  { x: 490, y: 190, w: 300, h: 315 },
-  { x: 830, y: 190, w: 300, h: 315 },
+  { x: 150, y: 186, w: 300, h: 300 },
+  { x: 490, y: 186, w: 300, h: 300 },
+  { x: 830, y: 186, w: 300, h: 300 },
 ];
-export const DRAFT_REROLL_BOX = { x: 510, y: 566, w: 260, h: 40 };
+export const DRAFT_REROLL_BOX = { x: 510, y: 514, w: 260, h: 36 };
 export const DUPLICATE_COINS = 5; // picking an owned recipe banks this
 
 // ---------- draft card text: REWARD / RISK split ----------
 // Every recipe's `risk` field is one string, 'REWARD: ... · RISK: ...'
-// (or '· COST: none yet' on the three fallback cards whose RISK would
-// need a code path the game does not have). Splitting it lets the card
-// draw REWARD in gold and a real RISK in red-orange on separate lines.
+// (or '· COST: none yet' on the fallback card whose RISK would need a
+// code path the game does not have). Splitting it lets the card draw
+// REWARD in gold and a real RISK in red-orange on separate lines.
 export function splitRisk(risk) {
   const parts = String(risk || '').split(' · ');
   if (parts.length < 2) return { reward: parts[0] || '', second: '' };
@@ -51,16 +53,20 @@ export function splitRisk(risk) {
 // The 4 screenshot slots are all taken, so the Almanac lives at the
 // bottom of the draft screen. Every number below is built from the live
 // config / scoring / feats data — never a hand-typed literal — so the
-// panel cannot drift from the real rules.
-export const ALMANAC_PANEL = { x: 20, y: 612, w: 1240, h: 100 };
+// panel cannot drift from the real rules. Two columns: rules on the
+// left, the 12-recipe icon grid on the right. All text >= 16 px.
+export const ALMANAC_PANEL = { x: 20, y: 558, w: 1240, h: 154 };
 
 export function almanacLanternLine() {
   return (
-    'LANTERNS — ' + COLORS.length + ' COLOURS ×' + LANTERN_TYPES.standard.factor +
-    ' · ' + LANTERN_TYPES.standard.value + ' PTS · BIG BLAST ' + LANTERN_TYPES.big.blast +
-    ' · ×' + LANTERN_TYPES.big.factor + ' · GOLD ×' + LANTERN_TYPES.gold.factor +
-    ' · +1 COIN · SOOT −' + SOOT_CHAIN_CUT + ' CHAIN · −' + SOOT_CHAIN_PENALTY + ' · −1 HOUSE'
+    'LANTERNS — ' + COLORS.length + ' COLOURS x' + LANTERN_TYPES.standard.factor +
+    ' · BIG BLAST ' + LANTERN_TYPES.big.blast + ' x' + LANTERN_TYPES.big.factor +
+    ' · GOLD x' + LANTERN_TYPES.gold.factor + ' +1 COIN'
   );
+}
+
+export function almanacSootLine() {
+  return 'SOOT -' + SOOT_CHAIN_CUT + ' CHAIN · -' + SOOT_CHAIN_PENALTY + ' PTS · -1 HOUSE';
 }
 
 export function almanacShellLine() {
@@ -68,28 +74,16 @@ export function almanacShellLine() {
   const cross = SHELLS.crossette;
   const lance = SHELLS.lance;
   return (
-    'SHELLS — SPARK 1 BLAST ' + spark.blast + ' · ∞ · CROSSETTE ' + cross.subRings +
-    ' RINGS ' + cross.blast + ' · ' + cross.perWave + '/WAVE · LANCE ' + lance.column +
-    '×' + lance.blast + ' COLUMN' + (lance.pierce ? ' · PIERCES SOOT' : '') +
-    ' · ' + lance.perWave + '/WAVE'
+    'SHELLS — SPARK ' + spark.blast + ' ∞ · CROSSETTE ' + cross.subRings +
+    'x' + cross.blast + ' · LANCE ' + lance.column + 'x' + lance.blast + ' PIERCES SOOT'
   );
-}
-
-export function almanacRecipeRows() {
-  const names = RECIPES.map((r) => r.name.toUpperCase());
-  const half = Math.ceil(names.length / 2);
-  return [
-    'RECIPES — ' + names.slice(0, half).join(' · '),
-    names.slice(half).join(' · '),
-  ];
 }
 
 export function almanacDifficultyLine() {
   const d = DIFFICULTIES;
   return (
-    'DIFFICULTY — ' + d.gentle.label + ' ×' + d.gentle.mult + ' · ' +
-    d.festival.label + ' ×' + d.festival.mult + ' · ' +
-    d.typhoon.label + ' ×' + d.typhoon.mult + ' · ' + FEATS.length + ' FEATS'
+    'GENTLE x' + d.gentle.mult + ' · FESTIVAL x' + d.festival.mult +
+    ' · TYPHOON x' + d.typhoon.mult + ' · ' + FEATS.length + ' FEATS'
   );
 }
 
@@ -202,7 +196,8 @@ function wrapText(ctx, text, maxWidth) {
 }
 
 // The draft screen: road strip on top, 3 cards in the middle, next-night
-// preview + coins + reroll at the bottom. Drawn over the dimmed board.
+// preview + reroll below, THE ALMANAC panel at the bottom. Drawn over
+// the dimmed board.
 export function drawDraftScreen(ctx, state) {
   const draft = state.draft;
   ctx.save();
@@ -213,12 +208,12 @@ export function drawDraftScreen(ctx, state) {
 
   drawRoadStrip(ctx, state, state.wave + 1, state.time);
 
-  ctx.font = FONT(34, 800);
+  ctx.font = FONT(48, 800);
   ctx.fillStyle = '#ffffff';
-  ctx.fillText('CHOOSE YOUR BLOOM', W / 2, 128);
-  ctx.font = FONT(15, 700);
+  ctx.fillText('CHOOSE YOUR BLOOM', W / 2, 100);
+  ctx.font = FONT(16, 700);
   ctx.fillStyle = '#ffd76a';
-  ctx.fillText('NIGHT ' + state.wave + ' CLEAR  ·  PICK 1 OF 3  ·  KEYS 1 / 2 / 3 OR CLICK', W / 2, 168);
+  ctx.fillText('NIGHT ' + state.wave + ' CLEAR  ·  PICK 1 OF 3  ·  KEYS 1 / 2 / 3 OR CLICK', W / 2, 154);
 
   if (draft) {
     draft.offer.forEach((id, i) => {
@@ -237,63 +232,55 @@ export function drawDraftScreen(ctx, state) {
       // Rarity trim: a solid bar across the card top.
       ctx.fillStyle = rarity.color;
       ctx.fillRect(b.x + 3, b.y + 3, b.w - 6, 8);
-      ctx.font = FONT(13, 800);
+      ctx.font = FONT(16, 800);
       ctx.fillStyle = rarity.color;
-      ctx.fillText(rarity.label, b.x + b.w / 2, b.y + 22);
+      ctx.fillText(rarity.label, b.x + b.w / 2, b.y + 12);
       // Key hint.
-      ctx.font = FONT(15, 800);
+      ctx.font = FONT(16, 800);
       ctx.fillStyle = 'rgba(232,236,255,0.85)';
-      ctx.fillText('[' + (i + 1) + ']', b.x + 26, b.y + 20);
+      ctx.fillText('[' + (i + 1) + ']', b.x + 26, b.y + 12);
       // Icon.
       ctx.font = FONT(52, 800);
       ctx.fillStyle = rarity.color;
-      ctx.fillText(recipe.icon, b.x + b.w / 2, b.y + 52);
+      ctx.fillText(recipe.icon, b.x + b.w / 2, b.y + 38);
       // Name.
       ctx.font = FONT(24, 800);
       ctx.fillStyle = '#ffffff';
-      ctx.fillText(recipe.name.toUpperCase(), b.x + b.w / 2, b.y + 118);
-      // Effect, wrapped to at most 2 lines, 16 px.
-      ctx.font = FONT(16, 700);
+      ctx.fillText(recipe.name.toUpperCase(), b.x + b.w / 2, b.y + 96);
+      // Effect, wrapped to at most 2 lines, 20 px.
+      ctx.font = FONT(20, 700);
       ctx.fillStyle = 'rgba(232,236,255,0.92)';
       const lines = wrapText(ctx, recipe.effect, b.w - 36).slice(0, 2);
-      lines.forEach((line, li) => ctx.fillText(line, b.x + b.w / 2, b.y + 156 + li * 22));
-      // REWARD in gold, RISK in red-orange, on separate 14 px lines.
+      lines.forEach((line, li) => ctx.fillText(line, b.x + b.w / 2, b.y + 128 + li * 24));
+      // REWARD in gold, RISK in red-orange, on separate 18 px lines.
       // A fallback card's second line is 'COST: none yet' — muted, not
       // red: it is the absence of a cost, not a risk.
       const split = splitRisk(recipe.risk);
-      ctx.font = FONT(14, 700);
+      ctx.font = FONT(18, 700);
       ctx.fillStyle = '#ffd76a';
-      const rewardLines = wrapText(ctx, split.reward, b.w - 36).slice(0, 1);
-      rewardLines.forEach((line, li) => ctx.fillText(line, b.x + b.w / 2, b.y + 202 + li * 19));
+      const rewardLines = wrapText(ctx, split.reward, b.w - 36).slice(0, 2);
+      rewardLines.forEach((line, li) => ctx.fillText(line, b.x + b.w / 2, b.y + 180 + li * 20));
       if (split.second) {
         const isRisk = split.second.indexOf('RISK:') === 0;
-        ctx.font = FONT(14, 800);
+        ctx.font = FONT(18, 800);
         ctx.fillStyle = isRisk ? '#ff6a4d' : 'rgba(232,236,255,0.65)';
-        const secondLines = wrapText(ctx, split.second, b.w - 36).slice(0, 1);
-        secondLines.forEach((line, li) => ctx.fillText(line, b.x + b.w / 2, b.y + 223 + li * 19));
+        const secondLines = wrapText(ctx, split.second, b.w - 36).slice(0, 2);
+        secondLines.forEach((line, li) => ctx.fillText(line, b.x + b.w / 2, b.y + 224 + li * 20));
       }
       if (owned) {
-        ctx.font = FONT(14, 800);
+        ctx.font = FONT(16, 800);
         ctx.fillStyle = '#2de2a6';
-        ctx.fillText('OWNED — PICK FOR +' + DUPLICATE_COINS + ' COINS', b.x + b.w / 2, b.y + 262);
+        ctx.fillText('OWNED — PICK FOR +' + DUPLICATE_COINS + ' COINS', b.x + b.w / 2, b.y + 264);
       }
-      ctx.font = FONT(12, 700);
+      ctx.font = FONT(16, 700);
       ctx.fillStyle = 'rgba(232,236,255,0.55)';
-      ctx.fillText('LASTS THE REST OF THE RUN', b.x + b.w / 2, b.y + 292);
+      ctx.fillText('LASTS THE REST OF THE RUN', b.x + b.w / 2, b.y + 282);
     });
 
     // Next-night preview.
-    ctx.font = FONT(14, 800);
+    ctx.font = FONT(16, 800);
     ctx.fillStyle = '#ffffff';
-    ctx.fillText(nextNightText(state), W / 2, 510);
-    // YOUR BUILD: owned recipes + selected shell + coins.
-    ctx.font = FONT(14, 700);
-    ctx.fillStyle = '#e8ecff';
-    ctx.fillText(yourBuildLine(state), W / 2, 528);
-    // The one-line chain rule.
-    ctx.font = FONT(13, 700);
-    ctx.fillStyle = 'rgba(232,236,255,0.7)';
-    ctx.fillText('CHAIN = lights +1 per lantern · SOOT breaks it', W / 2, 546);
+    ctx.fillText(nextNightText(state), W / 2, 494);
     // Reroll button.
     const cost = rerollCost(draft.rerolls);
     const afford = (state.coins || 0) >= cost;
@@ -310,15 +297,15 @@ export function drawDraftScreen(ctx, state) {
     ctx.fillText('REROLL — ' + cost + ' COINS  [R]', r.x + r.w / 2, r.y + 11);
     if (draft.deniedCost > 0) {
       // To the right of the button: below it is the Almanac panel.
-      ctx.font = FONT(13, 700);
+      ctx.font = FONT(16, 700);
       ctx.fillStyle = '#ff5a5f';
       ctx.textAlign = 'left';
-      ctx.fillText('NEED ' + (draft.deniedCost - (state.coins || 0)) + ' MORE COINS TO REROLL', r.x + r.w + 16, r.y + 13);
+      ctx.fillText('NEED ' + (draft.deniedCost - (state.coins || 0)) + ' MORE COINS TO REROLL', r.x + r.w + 16, r.y + 11);
       ctx.textAlign = 'center';
     }
-    // THE ALMANAC panel: lanterns, shells, all 12 recipes, difficulty,
-    // 12 feats — merged into the draft screen (no spare shot slot).
-    // Every row is 12 px or larger; nothing is shrunk to fit.
+    // THE ALMANAC panel: lanterns, Soot, shells, difficulty, the chain
+    // rule and YOUR BUILD on the left; the 12-recipe icon grid on the
+    // right. Every row is 16 px or larger; nothing is shrunk to fit.
     const p = ALMANAC_PANEL;
     ctx.fillStyle = 'rgba(10,14,36,0.92)';
     ctx.strokeStyle = 'rgba(255,215,106,0.45)';
@@ -327,19 +314,36 @@ export function drawDraftScreen(ctx, state) {
     ctx.roundRect(p.x, p.y, p.w, p.h, 10);
     ctx.fill();
     ctx.stroke();
-    ctx.font = FONT(13, 800);
+    ctx.font = FONT(20, 800);
     ctx.fillStyle = '#ffd76a';
     ctx.fillText('T H E   A L M A N A C', W / 2, p.y + 6);
-    ctx.font = FONT(12, 700);
+    ctx.textAlign = 'left';
+    ctx.font = FONT(16, 700);
     ctx.fillStyle = '#ffffff';
-    ctx.fillText(almanacLanternLine(), W / 2, p.y + 22);
-    ctx.fillText(almanacShellLine(), W / 2, p.y + 37);
-    const recipeRows = almanacRecipeRows();
-    ctx.fillText(recipeRows[0], W / 2, p.y + 52);
-    ctx.fillText(recipeRows[1], W / 2, p.y + 67);
-    ctx.font = FONT(12, 800);
+    ctx.fillText(almanacLanternLine(), p.x + 16, p.y + 30);
+    ctx.fillText(almanacSootLine(), p.x + 16, p.y + 50);
+    ctx.fillText(almanacShellLine(), p.x + 16, p.y + 70);
+    ctx.font = FONT(16, 800);
     ctx.fillStyle = '#ffd76a';
-    ctx.fillText(almanacDifficultyLine(), W / 2, p.y + 82);
+    ctx.fillText(almanacDifficultyLine(), p.x + 16, p.y + 90);
+    ctx.font = FONT(16, 700);
+    ctx.fillStyle = '#e8ecff';
+    ctx.fillText('CHAIN = lights +1 per lantern · SOOT breaks it', p.x + 16, p.y + 110);
+    const buildLines = wrapText(ctx, yourBuildLine(state), 604).slice(0, 1);
+    ctx.fillText(buildLines[0] || '', p.x + 16, p.y + 130);
+    // Recipe grid, right column: icon + name, 4 per row, 3 rows.
+    ctx.font = FONT(16, 800);
+    ctx.fillStyle = '#ffd76a';
+    ctx.fillText('12 RECIPES', 660, p.y + 30);
+    ctx.font = FONT(16, 700);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    for (let i = 0; i < RECIPES.length; i++) {
+      const rec = RECIPES[i];
+      const cx = 660 + (i % 4) * 146 + 73;
+      const cy = p.y + 52 + Math.floor(i / 4) * 22;
+      ctx.fillText(rec.icon + ' ' + rec.name.toUpperCase(), cx, cy);
+    }
   }
   ctx.restore();
 }

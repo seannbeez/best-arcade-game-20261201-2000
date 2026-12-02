@@ -20,7 +20,7 @@ export const RECIPES = [
   {
     id: 'tenth-volley', name: 'Tenth Volley', rarity: 'RARE', icon: '✚',
     effect: 'Every 10th kill in a chain fires a free rocket.',
-    risk: 'REWARD: +1 rocket per 10-chain · COST: none yet',
+    risk: 'REWARD: +1 rocket per 10-chain · RISK: next quota +10%',
   },
   {
     id: 'crossette', name: 'Crossette', rarity: 'LEGENDARY', icon: '✦',
@@ -55,7 +55,7 @@ export const RECIPES = [
   {
     id: 'soot-ward', name: 'Soot Ward', rarity: 'COMMON', icon: '■',
     effect: 'Soot falls 25% slower.',
-    risk: 'REWARD: more time to defuse · COST: none yet',
+    risk: 'REWARD: more time to defuse · RISK: -1 rocket per night',
   },
   {
     id: 'big-bloom', name: 'Big Bloom', rarity: 'RARE', icon: '◇',

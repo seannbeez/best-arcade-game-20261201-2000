@@ -220,17 +220,17 @@ export function drawVictoryScreen(ctx, state) {
     ctx.roundRect(cx, cy, cellW, cellH, 8);
     ctx.fill();
     ctx.stroke();
-    ctx.font = FONT(16, 800);
+    ctx.font = FONT(20, 800);
     ctx.fillStyle = 'rgba(232,236,255,0.65)';
-    ctx.fillText(cell.label, cx + cellW / 2, cy + 6);
+    ctx.fillText(cell.label, cx + cellW / 2, cy + 4);
     ctx.font = FONT(22, 800);
     ctx.fillStyle = '#ffffff';
-    ctx.fillText(cell.value, cx + cellW / 2, cy + 24);
+    ctx.fillText(cell.value, cx + cellW / 2, cy + 26);
   });
 
   // Score-by-wave bar chart.
   const chartY = 436;
-  const chartH = 68;
+  const chartH = 60;
   const chartX0 = 120;
   const chartX1 = 1160;
   ctx.font = FONT(16, 800);
@@ -261,26 +261,26 @@ export function drawVictoryScreen(ctx, state) {
   }
 
   // Bottom two columns: feats + next goal (left), last 3 runs (right).
-  // Kept below the chart's N-labels (chart bottom ~544) with a clear gap.
-  const colY = 562;
+  // Kept below the chart's N-labels (chart bottom ~536) with a clear gap.
+  const colY = 548;
   ctx.textAlign = 'left';
-  ctx.font = FONT(16, 800);
+  ctx.font = FONT(20, 800);
   ctx.fillStyle = '#ffd76a';
   ctx.fillText('FEATS  ' + v.featsCount + '/' + v.featsTotal, 90, colY);
-  ctx.font = FONT(16, 700);
+  ctx.font = FONT(20, 700);
   ctx.fillStyle = '#ffffff';
   const featText = v.feats.length
     ? v.feats.map((f) => f.icon + ' ' + f.name).join('   ·   ')
     : 'No feats yet';
   const featLines = wrapText(ctx, featText, 560).slice(0, 2);
-  featLines.forEach((line, i) => ctx.fillText(line, 90, colY + 22 + i * 18));
+  featLines.forEach((line, i) => ctx.fillText(line, 90, colY + 24 + i * 24));
   // Stage 1 v2.1 — NEXT GOAL as a gold-framed pill, 16 px, so the next
   // step reads at 300 px. One line: the longest goal string (~50 chars)
   // fits the 560-px left column at 16 px.
   const goalText = v.nextGoalText;
   ctx.font = FONT(16, 800);
   const goalW = Math.min(560, Math.ceil(ctx.measureText(goalText).width) + 36);
-  const goalY = colY + 58;
+  const goalY = colY + 76;
   ctx.fillStyle = 'rgba(255,215,106,0.12)';
   ctx.strokeStyle = '#ffd76a';
   ctx.lineWidth = 2;
@@ -293,21 +293,21 @@ export function drawVictoryScreen(ctx, state) {
   ctx.fillText(goalText, 90 + goalW / 2, goalY + 8);
   ctx.textAlign = 'left';
 
-  ctx.font = FONT(16, 800);
+  ctx.font = FONT(20, 800);
   ctx.fillStyle = '#ffd76a';
   ctx.fillText('LAST 3 RUNS  ·  PURSE ' + v.purseCoins + ' COINS', 700, colY);
-  ctx.font = FONT(16, 700);
+  ctx.font = FONT(20, 700);
   ctx.fillStyle = '#ffffff';
   if (v.runs.length) {
     v.runs.forEach((run, i) => {
       ctx.fillText(
         (i + 1) + '.  ' + Number(run.score || 0).toLocaleString('en-US') +
         '  ·  NIGHT ' + (run.wave || 0) + '  ·  ' + (run.date || '') + '  ·  ' + (run.difficulty || ''),
-        700, colY + 22 + i * 18,
+        700, colY + 26 + i * 24,
       );
     });
   } else {
-    ctx.fillText('No earlier runs yet — this is your first festival.', 700, colY + 22);
+    ctx.fillText('No earlier runs yet — this is your first festival.', 700, colY + 26);
   }
 
   // Buttons.

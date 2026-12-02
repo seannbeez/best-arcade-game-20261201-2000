@@ -21,12 +21,14 @@ import { refillShells } from './shells.js';
 
 export const INTRO_SECONDS = 1.4;
 
-// Quota lanterns needed to clear the wave. Stage 2 recipe
+// Quota lanterns needed to clear the wave. Stage 2 recipes:
 // 'paper-lanterns': the first 3 lanterns of each wave are free from the
-// quota, so the need drops by 3 (never below 1).
+// quota, so the need drops by 3 (never below 1). 'tenth-volley': the
+// next quota rises 10% — the price of the free rocket every 10-chain.
 export function quotaNeeded(state) {
   if (!state.waveSpec) return 1;
-  const need = Math.ceil(state.waveLanternTotal * state.waveSpec.quota);
+  let need = Math.ceil(state.waveLanternTotal * state.waveSpec.quota);
+  if (hasRecipe(state, 'tenth-volley')) need = Math.ceil(need * 1.1);
   return Math.max(1, need - (hasRecipe(state, 'paper-lanterns') ? 3 : 0));
 }
 
@@ -85,8 +87,9 @@ export function startWave(state, waveNum) {
     state.bossWaveNum = waveNum;
   }
   if (isBossWave(waveNum)) spawnBoss(state);
-  // Stage 2 recipe 'steady-hand': +1 rocket every wave.
-  state.rocketsLeft = spec.rockets + (hasRecipe(state, 'steady-hand') ? 1 : 0);
+  // Stage 2 recipes: 'steady-hand' +1 rocket every wave, 'soot-ward'
+  // -1 rocket every wave — the price of Soot falling 25% slower.
+  state.rocketsLeft = spec.rockets + (hasRecipe(state, 'steady-hand') ? 1 : 0) - (hasRecipe(state, 'soot-ward') ? 1 : 0);
   // Stage 3 shells: limited shells refill every wave (SPARK is unlimited).
   refillShells(state);
   state.rocketsFiredThisWave = 0;

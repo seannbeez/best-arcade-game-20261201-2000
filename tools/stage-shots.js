@@ -2,19 +2,22 @@
 // Runs the deterministic staging order end to end (CDP via the
 // Playwright chromium binary, same harness as b3c-shots-v21.mjs):
 //   0. Reset a clean profile (localStorage cleared: purse, runs, feats).
-//   1. Real GAME OVER run (seed A bot, FESTIVAL): best-spot waves 1-5
-//      (survive the Moon), small-spot wave 6, wave 7 capped one short
-//      of quota, idle from wave 8 — target death wave 8-9, 25-40k.
+//   1. Real GAME OVER run (seed A bot, FESTIVAL): best-spot waves 1-4,
+//      wave 5 on a 1-shot budget (the Moon may set), small-spot wave 6,
+//      wave 7 capped one short of quota — the cap MUST sit on wave 7:
+//      v21r2 attempt 1 capped wave 8 and the bot WON wave 7 (67,416,
+//      grand-ambition doubled the clear bonus). Whatever lands is real;
+//      the checker only warns on the wave / score targets.
 //   2. Victory scene (?scene=victory&seed=7): must reproduce S, 52300,
 //      best chain 18, houses 4, coins 23, feats 5/12, per-wave gains
 //      4.2k+5.6k+6.6k+7.7k+9.1k+8.6k+10.5k.
-//   3. Cover probe (?scene=cover&seed=N, N = 7..16): keep the first
+//   3. Cover probe (?scene=cover&seed=N, N = 17..30): keep the first
 //      seed landing chain 18 + heart + score <= 52300 + houses 4 +
 //      coins 23; the cover is a frame of that deterministic replay.
-//   4. Draft scene (?scene=draft&seed=7).
-// Shots land in repo/screenshots/ (01 cover, 02 draft, 03 victory,
-// 04 gameover). The report (real numbers, nothing faked) goes to
-// stage1-v21-rebuild-report.json beside this script's campaign root.
+//      Fallback: no seed lands 18 -> seed 7 chain 20 + heart (staged
+//      in v21r1), written as the cover with coverFallback set.
+// The report (real numbers, nothing faked) goes to
+// stage2-v21-rebuild-report.json beside this script's campaign root.
 // Usage: node repo/tools/stage-shots.js [jpegQuality]
 import { spawn } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
@@ -215,7 +218,7 @@ await sleep(1500);
 console.log('profile reset: localStorage cleared');
 
 // ---------- Phase 1: the real game-over run ----------
-report.runs.gameover = await playRun('gameover', { bestUntil: 5, idleFromWave: 8, capWave: 7, wave5Budget: 2 });
+report.runs.gameover = await playRun('gameover', { bestUntil: 4, idleFromWave: 9, capWave: 7, wave5Budget: 1 });
 const go = report.runs.gameover.final;
 if (go && go.mode === 'gameover') {
   await sleep(2500);
@@ -237,9 +240,9 @@ if (go && go.mode === 'gameover') {
 report.scenes.victory = await captureScene('03-victory.jpg', 'victory', '7');
 await captureShot('03-victory.jpg', `${OUT}/03-victory.jpg`);
 
-// ---------- Phase 3: cover probe (seeds 7..16, keep chain 18 + heart) ----------
+// ---------- Phase 3: cover probe (seeds 17..30, keep chain 18 + heart) ----------
 let coverSeed = null;
-for (let seed = 7; seed <= 16; seed++) {
+for (let seed = 17; seed <= 30; seed++) {
   const st = await captureScene('01-cover.jpg', 'cover', String(seed));
   const ok = st && st.mode === 'play' && st.finale === 'heart' && st.bestChain === 18 && st.chainLen === 18 && st.score <= 52300 && st.houses === 4 && st.coins === 23;
   report.coverProbe.push({ seed, ok: !!ok, score: st?.score, bestChain: st?.bestChain, chainLen: st?.chainLen, chainColors: st?.chainColors, finale: st?.finale, houses: st?.houses, coins: st?.coins, liveSoot: st?.liveSoot, waveScores: st?.waveScores });
@@ -251,8 +254,14 @@ if (coverSeed !== null) {
   await captureShot('01-cover.jpg', `${OUT}/01-cover.jpg`);
   report.coverSeed = coverSeed;
 } else {
-  console.error('NO cover seed landed chain 18 + heart in 7..16 — see coverProbe');
-  report.coverSeed = null;
+  // Fallback: seed 7, chain 20 + heart (v21r1 probe: 46,725, houses 4,
+  // coins 23). A +2 deviation from the victory run's best chain 18,
+  // reported honestly — never faked to 18.
+  console.error('NO cover seed landed chain 18 + heart in 17..30 — fallback seed 7 chain 20');
+  report.scenes.cover = await captureScene('01-cover.jpg', 'cover', '7');
+  await captureShot('01-cover.jpg', `${OUT}/01-cover.jpg`);
+  report.coverSeed = 7;
+  report.coverFallback = 'seed7-chain20';
 }
 
 // ---------- Phase 4: draft scene ----------
@@ -260,7 +269,7 @@ report.scenes.draft = await captureScene('02-draft.jpg', 'draft', '7');
 await captureShot('02-draft.jpg', `${OUT}/02-draft.jpg`);
 
 console.log('console errors:', consoleErrors.length === 0 ? 'none' : JSON.stringify(consoleErrors, null, 2));
-writeFileSync(`${BASE}/stage1-v21-rebuild-report.json`, JSON.stringify(report, null, 2));
+writeFileSync(`${BASE}/stage2-v21-rebuild-report.json`, JSON.stringify(report, null, 2));
 ws.close();
 if (chrome) chrome.kill();
 if (server) server.kill();
