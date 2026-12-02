@@ -5,9 +5,26 @@
 // right, rockets bottom left, Hang Time bar bottom right, launcher above
 // the skyline (drawn in render.js via main.js).
 
-import { W, H, GROUND_Y, ROCKET_BLAST } from './config.js';
+import { W, H, GROUND_Y, ROCKET_BLAST, WIN_CONDITION, DIFFICULTIES, DIFFICULTY_IDS, COLORS, COLOR_HEX, nightName, nightLabel, moonPhaseFor, expectedTypeCounts, waveSpec } from './config.js';
+import { moonWeakPointText } from './bosses.js';
 
 const FONT = (px, weight) => `${weight || 700} ${px}px "Trebuchet MS", "Segoe UI", Verdana, sans-serif`;
+
+// Title difficulty boxes (Stage 1, item 8). One source of truth for the
+// drawing in drawTitle() and the click hit-test main.js uses — move the
+// boxes here and both stay in sync.
+export const DIFFICULTY_BOXES = {
+  gentle: { x: 325, y: 274, w: 190, h: 44 },
+  festival: { x: 545, y: 274, w: 190, h: 44 },
+  typhoon: { x: 765, y: 274, w: 190, h: 44 },
+};
+export function difficultyAtPoint(x, y) {
+  for (const id of DIFFICULTY_IDS) {
+    const b = DIFFICULTY_BOXES[id];
+    if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return id;
+  }
+  return null;
+}
 
 export function drawHUD(ctx, state) {
   if (state.mode === 'title') {
@@ -21,6 +38,9 @@ export function drawHUD(ctx, state) {
   drawScore(ctx, state);
   drawWave(ctx, state);
   drawHouses(ctx, state);
+  drawWinLosePills(ctx, state);
+  drawIncomingPanel(ctx, state);
+  drawSootWarning(ctx, state);
   drawRockets(ctx, state);
   drawHangBar(ctx, state);
   drawChainCounter(ctx, state);
@@ -53,11 +73,13 @@ function drawWave(ctx, state) {
   ctx.textBaseline = 'top';
   ctx.font = FONT(26, 800);
   ctx.fillStyle = '#ffffff';
-  ctx.fillText('WAVE ' + String(state.wave).padStart(2, '0'), 24, 14);
+  ctx.fillText('NIGHT ' + String(state.wave).padStart(2, '0'), 24, 14);
   ctx.font = FONT(13, 700);
   ctx.fillStyle = 'rgba(232,236,255,0.75)';
   if (state.boss && !state.boss.dead) {
-    // Boss wave: Moon HP + rings left replace the quota line.
+    // Boss night: Moon HP + rings left replace the quota line, and the
+    // phase + weak-point rules print underneath — the Moon must be
+    // readable without opening any menu (Stage 1, item 5).
     drawMutatorIcon(ctx, 24, 50, 'moon');
     ctx.fillText('THE MOON  ·  HP ' + state.boss.hp + '/' + state.boss.maxHp + '  ·  RINGS ' + state.boss.rings.length, 44, 46);
     const k = state.boss.hp / state.boss.maxHp;
@@ -65,11 +87,17 @@ function drawWave(ctx, state) {
     ctx.fillRect(24, 66, 150, 6);
     ctx.fillStyle = '#f2efff';
     ctx.fillRect(24, 66, 150 * k, 6);
+    const phase = moonPhaseFor(state.boss.hp, state.boss.maxHp);
+    ctx.font = FONT(11, 700);
+    ctx.fillStyle = '#ffd76a';
+    ctx.fillText('PHASE ' + phase + '/3  ·  RAINS SOOT EVERY 10s  ·  FEEDS THE SKY EVERY 6s', 24, 82);
+    ctx.fillStyle = 'rgba(232,236,255,0.85)';
+    ctx.fillText(moonWeakPointText(), 24, 100);
   } else {
     const mut = state.mutator ? ' · ' + state.mutator : '';
     const quota = state.waveSpec ? `QUOTA ${Math.round(state.waveSpec.quota * 100)}%` : '';
     if (state.mutator) drawMutatorIcon(ctx, 24, 50, state.mutator === 'WIND' ? 'wind' : state.mutator === 'MAGNET' ? 'magnet' : 'moon');
-    ctx.fillText(state.waveSpec ? state.waveSpec.pattern.toUpperCase() + mut + '  ' + quota : '', state.mutator ? 44 : 24, 46);
+    ctx.fillText((state.nightName || nightName(state.wave)).toUpperCase() + '  ·  ' + (state.waveSpec ? state.waveSpec.pattern.toUpperCase() + mut + '  ' + quota : ''), state.mutator ? 44 : 24, 46);
     // Quota progress bar under the wave label.
     const need = state.waveSpec ? Math.ceil(state.waveLanternTotal * state.waveSpec.quota) : 1;
     const k = Math.min(1, state.waveIgnited / Math.max(1, need));
@@ -77,8 +105,105 @@ function drawWave(ctx, state) {
     ctx.fillRect(24, 66, 150, 6);
     ctx.fillStyle = k >= 1 ? '#2de2a6' : '#ffb400';
     ctx.fillRect(24, 66, 150 * k, 6);
+    // Festival countdown to the Grand Finale — text only, no real clock.
+    ctx.font = FONT(11, 700);
+    ctx.fillStyle = '#ffd76a';
+    ctx.fillText(nightLabel(state.wave), 24, 82);
   }
   ctx.restore();
+}
+
+// Small rounded pill, width measured from the text so translations never
+// clip. (cx, y) is the pill's top-centre; height is fixed at 22 px.
+function drawPill(ctx, cx, y, text, fg, bg, border) {
+  ctx.save();
+  ctx.font = FONT(11, 800);
+  const w = Math.ceil(ctx.measureText(text).width) + 24;
+  const h = 22;
+  const x = cx - w / 2;
+  ctx.fillStyle = bg;
+  ctx.strokeStyle = border;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 11);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = fg;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, cx, y + h / 2 + 1);
+  ctx.restore();
+  return w;
+}
+
+// Stage 1, item 3 — WIN / LOSE pills in the top bar. They flank the
+// centre score (WIN centred ~410, LOSE ~870) so they never cover the
+// score, the wave label, or the houses; the text is the WIN_CONDITION.
+function drawWinLosePills(ctx, state) {
+  void state;
+  drawPill(ctx, 400, 14, 'WIN · ' + WIN_CONDITION.winText, '#2de2a6', 'rgba(45,226,166,0.14)', '#2de2a6');
+  drawPill(ctx, 880, 14, 'LOSE · ' + WIN_CONDITION.loseText, '#ff5a5f', 'rgba(255,90,95,0.14)', '#ff5a5f');
+}
+
+// Stage 1, item 6 — INCOMING panel: what the NEXT night brings. Slim
+// (160 px) right rail under the houses, y 88..~250, so it never covers
+// the middle third of the board. Per-type counts are weight estimates
+// (config.expectedTypeCounts) and printed with "~"; rockets / quota /
+// soot are exact, taken from nextWaveSpec. When there is no next spec
+// (very first frames) the panel stays hidden.
+function drawIncomingPanel(ctx, state) {
+  const next = state.nextWaveSpec || (state.wave ? waveSpec(state.wave + 1, state.difficulty || 'festival') : null);
+  if (!next) return;
+  const counts = expectedTypeCounts(next.lanterns);
+  const x0 = W - 24 - 160;
+  const y0 = 88;
+  const h = 158;
+  ctx.save();
+  ctx.fillStyle = 'rgba(4,6,20,0.55)';
+  ctx.strokeStyle = 'rgba(232,236,255,0.25)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(x0, y0, 160, h, 8);
+  ctx.fill();
+  ctx.stroke();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.font = FONT(12, 800);
+  ctx.fillStyle = '#ffd76a';
+  ctx.fillText('NEXT NIGHT', x0 + 10, y0 + 8);
+  ctx.font = FONT(11, 700);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('NIGHT ' + next.wave + ' · ' + nightName(next.wave).toUpperCase(), x0 + 10, y0 + 26);
+  ctx.strokeStyle = 'rgba(232,236,255,0.20)';
+  ctx.beginPath();
+  ctx.moveTo(x0 + 10, y0 + 46);
+  ctx.lineTo(x0 + 150, y0 + 46);
+  ctx.stroke();
+  const rows = [
+    ['Standard ~' + counts.standard, '#e8ecff'],
+    ['Big ~' + counts.big + ' — blast 120', '#ffb400'],
+    ['Gold ~' + counts.gold + ' — worth x3', '#ffd76a'],
+    ['Soot ' + next.soot + ' — defuse first', '#ff5a5f'],
+  ];
+  ctx.font = FONT(11, 700);
+  rows.forEach((row, i) => {
+    ctx.fillStyle = row[1];
+    ctx.fillText(row[0], x0 + 10, y0 + 54 + i * 18);
+  });
+  ctx.fillStyle = 'rgba(232,236,255,0.85)';
+  ctx.fillText('ROCKETS ' + next.rockets + ' · QUOTA ' + Math.round(next.quota * 100) + '%', x0 + 10, y0 + 130);
+  ctx.restore();
+}
+
+// Stage 1, item 5 — red warning pill while the Moon's Soot rain is 3 s
+// out. Centred at y 148: below the chain counter, above the banner, so
+// it collides with neither. The bosses.js popup fires once at the same
+// moment; this pill persists for the whole 3 s window.
+function drawSootWarning(ctx, state) {
+  const boss = state.boss;
+  if (!boss || boss.dead) return;
+  if (boss.sootTimer > 3) return;
+  drawPill(ctx, W / 2, 148, 'SOOT STORM INCOMING — defuse or dodge', '#ffffff', 'rgba(255,59,59,0.92)', '#ff8a8a');
 }
 
 // Small vector icons for the mutator slot (no emoji — canvas strokes).
@@ -260,34 +385,111 @@ function drawTitle(ctx, state) {
   ctx.save();
   ctx.textAlign = 'center';
   // Logo.
-  ctx.font = FONT(96, 800);
-  const grad = ctx.createLinearGradient(0, 150, 0, 260);
+  ctx.font = FONT(72, 800);
+  const grad = ctx.createLinearGradient(0, 60, 0, 150);
   grad.addColorStop(0, '#ffd76a');
   grad.addColorStop(0.5, '#ff5a5f');
   grad.addColorStop(1, '#b06bff');
   ctx.fillStyle = grad;
-  ctx.fillText('BOOM BLOOM', W / 2, 170);
-  ctx.font = FONT(24, 700);
+  ctx.fillText('BOOM BLOOM', W / 2, 96);
+  ctx.font = FONT(20, 700);
   ctx.fillStyle = '#ffffff';
-  ctx.fillText('Chain-reaction fireworks over a sleeping town', W / 2, 280);
+  ctx.fillText('Chain-reaction fireworks over a sleeping town', W / 2, 152);
+
+  // GOAL panel (Stage 1, item 3 — the PEONY SKY-style GOAL / WIN / LOSE
+  // box): the win condition is the Stage-1 WIN_CONDITION, the lose
+  // condition is every house going dark.
+  ctx.fillStyle = 'rgba(4,6,20,0.55)';
+  ctx.strokeStyle = 'rgba(255,215,106,0.5)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(330, 172, 620, 66, 8);
+  ctx.fill();
+  ctx.stroke();
+  ctx.font = FONT(14, 800);
+  ctx.fillStyle = '#ffd76a';
+  ctx.fillText('GOAL — LIGHT THE GRAND FINALE', W / 2, 188);
+  ctx.font = FONT(13, 700);
+  ctx.fillStyle = '#2de2a6';
+  ctx.fillText('WIN · ' + WIN_CONDITION.winText + ' — ' + WIN_CONDITION.winTextLong, W / 2, 208);
+  ctx.fillStyle = '#ff5a5f';
+  ctx.fillText('LOSE · ' + WIN_CONDITION.loseText + ' — ' + WIN_CONDITION.loseTextLong, W / 2, 226);
+
+  // Difficulty picker (Stage 1, item 8): keys 1/2/3 or click a box.
+  // The selected box is gold; each difficulty keeps its own BEST.
+  const diff = state.difficulty || 'festival';
+  const bests = state.difficultyBests || {};
+  ctx.font = FONT(13, 800);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('DIFFICULTY — PRESS 1 / 2 / 3  ·  BEST SAVED PER DIFFICULTY', W / 2, 260);
+  for (const id of DIFFICULTY_IDS) {
+    const d = DIFFICULTIES[id];
+    const b = DIFFICULTY_BOXES[id];
+    const selected = id === diff;
+    ctx.fillStyle = selected ? 'rgba(255,215,106,0.18)' : 'rgba(255,255,255,0.06)';
+    ctx.strokeStyle = selected ? '#ffd76a' : 'rgba(232,236,255,0.35)';
+    ctx.lineWidth = selected ? 2.5 : 1.5;
+    ctx.beginPath();
+    ctx.roundRect(b.x, b.y, b.w, b.h, 8);
+    ctx.fill();
+    ctx.stroke();
+    ctx.font = FONT(16, 800);
+    ctx.fillStyle = selected ? '#ffd76a' : '#ffffff';
+    ctx.fillText('[' + d.key + '] ' + d.label, b.x + b.w / 2, b.y + 14);
+    ctx.font = FONT(11, 700);
+    ctx.fillStyle = 'rgba(232,236,255,0.85)';
+    ctx.fillText(d.blurb + '  ·  BEST ' + (bests[id] || 0), b.x + b.w / 2, b.y + 31);
+  }
+
+  // LANTERN FIELD bestiary (Stage 1, item 6): one behaviour line per
+  // lantern kind — the five pentatonic colours, Big, Gold, Soot.
+  ctx.font = FONT(13, 800);
+  ctx.fillStyle = '#ffd76a';
+  ctx.textAlign = 'left';
+  ctx.fillText('LANTERN FIELD — KNOW WHAT YOU LIGHT', 300, 344);
+  const fieldLeft = COLORS.map((c, i) => ({ hex: c.hex, text: c.name + ' — colour ' + (i + 1) + ' · 3 same in a row = CHROMA x2' }));
+  const fieldRight = [
+    { hex: COLOR_HEX.Violet, text: 'Violet — colour 5 · 3 same in a row = CHROMA x2' },
+    { hex: '#ffb400', text: 'Big — blast 120, counts double' },
+    { hex: '#ffd76a', text: 'Gold — worth x3, rare' },
+    { hex: '#15151c', text: 'Soot — falls: defuse it first' },
+  ];
+  ctx.font = FONT(12, 700);
+  const drawFieldRow = (x, y, hex, text) => {
+    ctx.fillStyle = hex;
+    ctx.beginPath();
+    ctx.arc(x, y + 5, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(text, x + 12, y);
+  };
+  // Left column: the first four colours; right column: Violet + the
+  // three special kinds (COLORS[4] is Violet — drawn once, on the right).
+  fieldLeft.slice(0, 4).forEach((row, i) => drawFieldRow(300, 362 + i * 18, row.hex, row.text));
+  fieldRight.forEach((row, i) => drawFieldRow(700, 362 + i * 18, row.hex, row.text));
+
+  // Controls, compressed to three lines.
+  ctx.textAlign = 'center';
+  ctx.font = FONT(14, 700);
+  ctx.fillStyle = 'rgba(232,236,255,0.85)';
+  ctx.fillText('Click / Space — launch & detonate   ·   A / D — move   ·   SHIFT — Hang Time', W / 2, 452);
+  ctx.fillText('Match colours for CHROMA x2 — all five colours for RAINBOW x1.5', W / 2, 474);
+  ctx.fillText('Soot by rocket = defused (+100) · Soot in a chain breaks it (−200) · Soot on the ground costs a house', W / 2, 496);
+  ctx.fillStyle = '#b06bff';
+  ctx.fillText('Every 5th night THE MOON rises — crack its rings with chains of 8+, then strike the core.', W / 2, 518);
   const blink = 0.6 + 0.4 * Math.sin(state.time * 4);
   ctx.globalAlpha = blink;
-  ctx.font = FONT(30, 800);
+  ctx.font = FONT(26, 800);
   ctx.fillStyle = '#ffd76a';
-  ctx.fillText('CLICK TO IGNITE', W / 2, 380);
+  ctx.fillText('CLICK TO IGNITE', W / 2, 556);
   ctx.globalAlpha = 1;
-  ctx.font = FONT(16, 700);
-  ctx.fillStyle = 'rgba(232,236,255,0.85)';
-  ctx.fillText('Click / Space — launch & detonate   ·   A / D — move   ·   SHIFT — Hang Time', W / 2, 440);
-  ctx.fillText('Light lanterns in chains — match colours for CHROMA, all five for RAINBOW', W / 2, 468);
-  ctx.fillText('Soot lit by your rocket is defused (+100). Soot in a chain breaks it (−200).', W / 2, 496);
-  ctx.fillText('Soot that reaches the town costs a house. Protect all houses to keep blooming.', W / 2, 524);
-  ctx.fillStyle = '#b06bff';
-  ctx.fillText('Every 5th wave THE MOON rises — crack its rings with chains of 8+, then strike the core.', W / 2, 552);
-  if (state.bestScore > 0) {
-    ctx.font = FONT(16, 800);
+  if (state.bestScore > 0 || (bests[diff] || 0) > 0) {
+    ctx.font = FONT(14, 800);
     ctx.fillStyle = '#2de2a6';
-    ctx.fillText('BEST  ' + state.bestScore + '   ·   BEST CHAIN  ' + state.bestChainEver, W / 2, 594);
+    ctx.fillText('BEST  ' + state.bestScore + '   ·   BEST CHAIN  ' + state.bestChainEver + '   ·   ' + DIFFICULTIES[diff].label + ' BEST  ' + (bests[diff] || 0), W / 2, 590);
   }
   ctx.restore();
 }

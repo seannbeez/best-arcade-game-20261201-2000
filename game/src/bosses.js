@@ -20,7 +20,7 @@
 //   -1 house, the Moon heals, the wave restarts with fresh rockets.
 //   After 2 retries the Moon "sets" and the game moves on.
 
-import { COLORS, MOON, bossRingsForWave, bossRingSegments, bossRingRadius, bossHpForWave, bossKillScore } from './config.js';
+import { COLORS, MOON, bossRingsForWave, bossRingSegments, bossRingRadius, bossHpForWave, bossKillScore, moonPhaseFor } from './config.js';
 import { makeLantern } from './lanterns.js';
 import { spawnBurst } from './particles.js';
 
@@ -45,6 +45,12 @@ export function spawnBoss(state) {
     stun: 0,
     spawnTimer: MOON.SPAWN_EVERY,
     sootTimer: MOON.SOOT_EVERY,
+    // Stage 1, item 5 — readability, not balance: the phase (1/2/3) is
+    // derived from hp/maxHp; the HUD reads boss.phase for its banner.
+    // sootWarned fires the one-time "SOOT STORM INCOMING" popup when the
+    // rain is 3 s out; the HUD pill shows for the whole 3 s window.
+    phase: 1,
+    sootWarned: false,
     dead: false,
     crackHintAt: -10,
   };
@@ -86,13 +92,18 @@ function buildRing(state, boss, ringIndex, segmentCount) {
 
 // Per-step boss director: ring rotation, fuel clusters, soot rain.
 // Returns nothing; popups / bursts are written straight onto state.
+// Phase rule (readability only): rings turn a little faster as the
+// phase deepens (x1.0 / x1.15 / x1.3) and the Phase-3 rain comes 10%
+// sooner — the timers and HP themselves are untouched.
 export function updateBoss(state, dt) {
   const boss = state.boss;
   if (!boss || boss.dead) return;
+  boss.phase = moonPhaseFor(boss.hp, boss.maxHp);
   if (boss.stun > 0) boss.stun = Math.max(0, boss.stun - dt);
   const frozen = boss.stun > 0;
+  const ringSpeedK = 1 + 0.15 * (boss.phase - 1);
   for (const ring of boss.rings) {
-    if (!frozen) ring.angle += ring.dir * ring.speed * dt;
+    if (!frozen) ring.angle += ring.dir * ring.speed * ringSpeedK * dt;
     for (const seg of ring.segments) {
       if (!seg.alive) continue;
       const a = ring.angle + seg.angle;
@@ -110,10 +121,28 @@ export function updateBoss(state, dt) {
     spawnFuelCluster(state);
   }
   boss.sootTimer -= dt;
+  // 3-second warning before every Soot rain: one popup at the warning
+  // moment, and hud.js keeps a red pill up while sootTimer <= 3.
+  if (boss.sootTimer <= 3 && !boss.sootWarned) {
+    boss.sootWarned = true;
+    pushPopup(state, 640, 200, 'SOOT STORM INCOMING', '#ff3b3b', true);
+  }
   if (boss.sootTimer <= 0) {
-    boss.sootTimer = MOON.SOOT_EVERY;
+    boss.sootTimer = MOON.SOOT_EVERY * (boss.phase === 3 ? 0.9 : 1);
+    boss.sootWarned = false;
     spawnSootRain(state);
   }
+}
+
+// The boss banner line the HUD prints while the Moon lives. Phase is
+// live (it follows hp), the rain/feed cadences are the MOON constants.
+export function moonBannerText(boss) {
+  const phase = boss ? moonPhaseFor(boss.hp, boss.maxHp) : 1;
+  return 'THE MOON — PHASE ' + phase + '/3 — Rains Soot every ' + MOON.SOOT_EVERY + 's · Feeds the sky every ' + MOON.SPAWN_EVERY + 's · Core exposed only when rings break';
+}
+// Weak-point line: the core rule in one sentence.
+export function moonWeakPointText() {
+  return 'Core takes the hit only when rings are gone';
 }
 
 // Fresh chain fuel: a tight cluster of 8 standard lanterns somewhere in
@@ -194,13 +223,16 @@ export function hitMoonCore(state) {
     return 'shielded';
   }
   boss.hp -= 1;
+  boss.phase = moonPhaseFor(boss.hp, boss.maxHp);
   boss.stun = MOON.STUN_SECONDS;
   spawnBurst(state, boss.x, boss.y, '#f2efff', 30, 300);
   spawnBurst(state, boss.x, boss.y, '#ff5a5f', 18, 220);
   if (boss.hp <= 0) {
     boss.dead = true;
     boss.core.state = 'dead';
-    const reward = bossKillScore(boss.wave);
+    // Kill reward, scaled by the run's difficulty multiplier (same rule
+    // main.js applies to every other banked point; FESTIVAL x1 = v1).
+    const reward = Math.round(bossKillScore(boss.wave) * (state.scoreMult || 1));
     state.score += reward;
     pushPopup(state, boss.x, boss.y - 40, 'THE MOON FALLS  +' + reward, '#ffd76a', true);
     return 'killed';

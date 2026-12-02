@@ -10,7 +10,7 @@
 // (clear) or the rockets run out with the Moon alive (bossfail -> retry /
 // Moon sets, see bosses.js).
 
-import { waveSpec, mutatorForWave, COLORS, isBossWave } from './config.js';
+import { waveSpec, mutatorForWave, COLORS, isBossWave, nightName, nightsToFinale } from './config.js';
 import { LAYOUTS, assignTypes, ensureSolvable } from './patterns.js';
 import { makeLantern } from './lanterns.js';
 import { spawnBoss } from './bosses.js';
@@ -19,7 +19,11 @@ import { newChain } from './chain.js';
 export const INTRO_SECONDS = 1.4;
 
 export function startWave(state, waveNum) {
-  const spec = waveSpec(waveNum);
+  const difficulty = state.difficulty || 'festival';
+  const spec = waveSpec(waveNum, difficulty);
+  // Next-night preview for the INCOMING panel (hud.js): same difficulty,
+  // so the rockets / quota shown are the ones the player will actually get.
+  state.nextWaveSpec = waveSpec(waveNum + 1, difficulty);
   const rng = state.rng;
   const layout = LAYOUTS[spec.pattern] || LAYOUTS.scatter;
   let spots = layout(rng, spec.lanterns);
@@ -51,6 +55,8 @@ export function startWave(state, waveNum) {
 
   state.wave = waveNum;
   state.waveSpec = spec;
+  state.nightName = nightName(waveNum);
+  state.nightsToFinale = nightsToFinale(waveNum);
   state.mutator = mutatorForWave(waveNum);
   state.lanterns = lanterns;
   state.boss = null;
@@ -74,7 +80,12 @@ export function startWave(state, waveNum) {
   state.waveState = 'intro';
   state.waveTimer = INTRO_SECONDS;
   state.waveTime = 0;
-  state.banner = { text: 'WAVE ' + waveNum, sub: spec.pattern.toUpperCase(), t: INTRO_SECONDS };
+  // Night banner: the night's name up front, the Moon's own warning on
+  // boss nights (its full PHASE / rain / feed rules live in the HUD's
+  // boss lines — bosses.js moonBannerText — so the banner stays one line).
+  state.banner = isBossWave(waveNum)
+    ? { text: 'NIGHT ' + waveNum + ' — THE MOON', sub: 'PHASE 1/3 · RAINS SOOT EVERY 10s · FEEDS THE SKY EVERY 6s', t: INTRO_SECONDS }
+    : { text: 'NIGHT ' + waveNum + ' — ' + nightName(waveNum).toUpperCase(), sub: spec.pattern.toUpperCase(), t: INTRO_SECONDS };
 }
 
 // Called every fixed step while mode === 'play'. Returns an event string

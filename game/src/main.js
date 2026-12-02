@@ -10,6 +10,11 @@
 //   bestChainReplay: [hex colours of the biggest chain, in order]
 //   houses (3..5), wave, waveSpec, mutator, waveState: 'intro'|'active'|
 //     'clear'|'missed', waveTimer, waveLanternTotal, waveIgnited
+//   Stage 1 (v2) additions: difficulty ('gentle'|'festival'|'typhoon',
+//     title keys 1/2/3 or box click), difficultyBests {id: best},
+//     scoreMult (0.75/1/1.5, applied at every banking point in main.js
+//     + the Moon kill reward in bosses.js), nextWaveSpec (INCOMING
+//     panel), nightName, nightsToFinale
 //   rocketsLeft, rocketsFiredThisWave
 //   launcher: {x, y, cooldown, rocket: null | {x,y,tx,ty,angle,speed}}
 //   lanterns: [lantern records — see lanterns.js header]
@@ -60,7 +65,7 @@
 // setScene(name, seed), pause(), state()}.
 // ============================================================
 
-import { W, H, GROUND_Y, START_HOUSES, MAX_HOUSES, EXTRA_HOUSE_SCORES, ROCKET_BLAST, FUSE_SECONDS } from './config.js';
+import { W, H, GROUND_Y, START_HOUSES, MAX_HOUSES, EXTRA_HOUSE_SCORES, ROCKET_BLAST, FUSE_SECONDS, DIFFICULTY_IDS, difficultyFor } from './config.js';
 import { makeRng, hashSeed } from './rng.js';
 import { createInput, moveLeft, moveRight, hangHeld, drainClicks, drainKeyPresses } from './input.js';
 import { createLauncher, updateLauncher, tryLaunch, updateRocket, detonateEarly } from './launcher.js';
@@ -72,7 +77,7 @@ import { updateLanternMotion, findIgnitionSpot } from './patterns.js';
 import { startWave, updateWave } from './waves.js';
 import { createHang, timeScale, updateHang, resetHangRefund } from './hangtime.js';
 import { drawWorld } from './render.js';
-import { drawHUD } from './hud.js';
+import { drawHUD, difficultyAtPoint } from './hud.js';
 import { sootSpeed } from './config.js';
 import { applyMutator } from './mutators.js';
 import { updateBoss, damageShieldSegment, hitMoonCore, bossFail } from './bosses.js';
@@ -118,6 +123,7 @@ function buildDecor(seed) {
 export function createState(seed, canvas, input) {
   const decor = buildDecor(seed);
   const bestScore = loadBest();
+  const difficulty = loadDifficulty();
   return {
     mode: 'title',
     paused: false,
@@ -130,10 +136,19 @@ export function createState(seed, canvas, input) {
     bestChain: 0,
     bestChainEver: loadBestChain(),
     bestChainReplay: [],
+    // Stage 1, item 8 — difficulty picker (title, keys 1/2/3 or click).
+    // scoreMult scales every banked point (see scaledScore below);
+    // difficultyBests keeps one BEST per difficulty in localStorage.
+    difficulty,
+    difficultyBests: loadDifficultyBests(),
+    scoreMult: difficultyFor(difficulty).mult,
     houses: START_HOUSES,
     housesEarned: 0,
     wave: 0,
     waveSpec: null,
+    nextWaveSpec: null,
+    nightName: null,
+    nightsToFinale: null,
     mutator: null,
     waveState: 'intro',
     waveTimer: 0,
@@ -190,12 +205,52 @@ function loadBestChain() {
     return 0;
   }
 }
+function loadDifficulty() {
+  try {
+    const id = window.localStorage.getItem('boom-bloom-difficulty') || 'festival';
+    return difficultyFor(id).id;
+  } catch {
+    return 'festival';
+  }
+}
+function loadDifficultyBests() {
+  const out = {};
+  for (const id of DIFFICULTY_IDS) {
+    try {
+      out[id] = Number(window.localStorage.getItem('boom-bloom-best-' + id) || 0) || 0;
+    } catch {
+      out[id] = 0;
+    }
+  }
+  return out;
+}
+// Title-screen difficulty switch (keys 1/2/3 or a box click). Persists
+// the choice; the score multiplier follows from config.DIFFICULTIES.
+function setDifficulty(state, id) {
+  const d = difficultyFor(id);
+  state.difficulty = d.id;
+  state.scoreMult = d.mult;
+  try {
+    window.localStorage.setItem('boom-bloom-difficulty', d.id);
+  } catch { /* storage unavailable: choice is session-only */ }
+}
+// Difficulty score multiplier, applied at every banking point so a
+// chain's full value (live ignition + settlement uplift) scales exactly
+// once: total x mult. FESTIVAL x1 = the v1 numbers, untouched.
+function scaledScore(state, pts) {
+  return Math.round(pts * (state.scoreMult || 1));
+}
 function saveBest(state) {
   if (state.demoShot) return; // ?shot=end demo must never pollute bests
   try {
     if (state.score > state.bestScore) {
       window.localStorage.setItem('boom-bloom-best', String(state.score));
       state.bestScore = state.score;
+    }
+    const id = state.difficulty || 'festival';
+    if (state.score > (state.difficultyBests[id] || 0)) {
+      window.localStorage.setItem('boom-bloom-best-' + id, String(state.score));
+      state.difficultyBests[id] = state.score;
     }
     if (state.bestChain > state.bestChainEver) {
       window.localStorage.setItem('boom-bloom-best-chain', String(state.bestChain));
@@ -291,7 +346,7 @@ function igniteFromExplosion(state, e) {
       if (e.source === 'rocket') {
         // (a) Rocket-lit soot: DEFUSED. +100, neutral puff, no penalty.
         l.state = 'dead';
-        state.score += SOOT_DEFUSE_POINTS;
+        state.score += scaledScore(state, SOOT_DEFUSE_POINTS);
         state.stats.sootDefused += 1;
         addPopup(state, l.x, l.y - 10, '+100 DEFUSED', '#e8ecff', false);
         spawnBurst(state, l.x, l.y, '#9aa0b5', 10, 120);
@@ -320,7 +375,7 @@ function igniteFromExplosion(state, e) {
     if (igniteLantern(l, index, e.source)) {
       const res = addToChain(state, l);
       state.waveIgnited += 1;
-      state.score += res.points;
+      state.score += scaledScore(state, res.points);
       state.chainPulse = 1;
       addPopup(state, l.x, l.y - 24, '+' + res.points, l.hex || '#ffffff', false);
       if (res.chroma) addPopup(state, l.x, l.y - 52, 'CHROMA x2', '#2de2a6', true);
@@ -362,7 +417,7 @@ function onWaveEnd(state, result) {
   }
   if (result === 'clear') {
     const oneShot = state.rocketsFiredThisWave === 1;
-    const bonus = waveClearBonus(state.rocketsLeft, state.wave, oneShot);
+    const bonus = scaledScore(state, waveClearBonus(state.rocketsLeft, state.wave, oneShot));
     state.score += bonus;
     state.banner = {
       text: oneShot ? 'ONE SHOT!' : 'WAVE CLEAR',
@@ -463,7 +518,7 @@ function step(state, dtReal) {
     if (l.state === 'dead') continue;
     if (l.enter > 0) l.enter = Math.max(0, l.enter - dt * 1.4);
     if (l.type === 'soot') {
-      l.y += sootSpeed(state.wave) * dt;
+      l.y += sootSpeed(state.wave, state.difficulty) * dt;
       if (l.y > GROUND_Y) {
         // (c) Soot reached the ground: -1 house, red flash, gone.
         l.state = 'dead';
@@ -499,7 +554,7 @@ function step(state, dtReal) {
   if (state.chain.active && !chainHasLiveParts(state)) {
     const summary = settleChain(state);
     if (summary) {
-      state.score += summary.add;
+      state.score += scaledScore(state, summary.add);
       state.stats.chainsSettled += 1;
       if (summary.length >= 5) {
         addPopup(state, 640, 200, 'CHAIN ' + summary.length + '  +' + summary.add + (summary.rainbow ? '  RAINBOW x1.5' : ''), '#ffd76a', true);
@@ -603,11 +658,27 @@ function handleGameOverInput(state) {
 }
 
 function handleTitleInput(state) {
+  // Difficulty first: keys 1/2/3 (or a click on a difficulty box) only
+  // switch the difficulty — they never start the game. Any other key or
+  // a click elsewhere starts the run on the chosen difficulty.
+  for (const click of drainClicks(state.input)) {
+    const picked = difficultyAtPoint(click.x, click.y);
+    if (picked) {
+      setDifficulty(state, picked);
+      continue;
+    }
+    sfx.unlock();
+    state.mode = 'play';
+    startWave(state, 1);
+    if (state.shotMode === 'play') state.autoShot = 0.6;
+    return;
+  }
   let start = false;
-  if (drainClicks(state.input).length > 0) start = true;
   for (const code of drainKeyPresses(state.input)) {
-    void code;
-    start = true;
+    if (code === 'Digit1' || code === 'Numpad1') setDifficulty(state, 'gentle');
+    else if (code === 'Digit2' || code === 'Numpad2') setDifficulty(state, 'festival');
+    else if (code === 'Digit3' || code === 'Numpad3') setDifficulty(state, 'typhoon');
+    else start = true;
   }
   if (start) {
     sfx.unlock();
@@ -622,6 +693,8 @@ function resetGame(state) {
   state.restartCount += 1;
   const keepBest = state.bestScore;
   const keepChainEver = state.bestChainEver;
+  const keepDifficulty = state.difficulty;
+  const keepDifficultyBests = state.difficultyBests;
   const fresh = createState(seed, state.canvas, state.input);
   // Keep the same canvas/input objects and the all-time bests.
   Object.assign(state, fresh, {
@@ -629,6 +702,9 @@ function resetGame(state) {
     canvas: state.canvas,
     bestScore: keepBest,
     bestChainEver: keepChainEver,
+    difficulty: keepDifficulty,
+    difficultyBests: keepDifficultyBests,
+    scoreMult: difficultyFor(keepDifficulty).mult,
     restartCount: state.restartCount,
   });
   state.mode = 'play';
